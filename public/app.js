@@ -1250,7 +1250,8 @@ function loadBarcodes() {
   if (barcodes.map && (state.demo || Date.now() - barcodes.loadedAt < 30 * 60_000)) return Promise.resolve(barcodes.map);
   barcodes.loading = (async () => {
     try {
-      const data = state.demo ? { rows: window.PEAK_DEMO_DATA?.barcodes ?? [] }
+      // Демо и статическая версия: штрихкоды встроены в файл или лежат рядом (PEAK_BARCODES_URL), боевая — с сервера.
+      const data = state.demo ? { rows: window.PEAK_DEMO_DATA?.barcodes ?? (window.PEAK_BARCODES_URL ? (await fetch(window.PEAK_BARCODES_URL).then(r => r.json())).rows : []) }
         : await api('/api/barcodes' + (barcodes.updatedAt ? '?since=' + encodeURIComponent(barcodes.updatedAt) : ''));
       if (!data.unchanged) {
         barcodes.map = new Map(data.rows.map(([code, a, color, size]) => [String(code), { a, color, size }]));
@@ -1302,6 +1303,8 @@ async function lookupCode(raw, { quiet = false } = {}) {
   if (!quiet) notify(map.size ? `Штрихкод ${code} не найден в базе` : 'База штрихкодов ещё не выгружена из 1С — ищите по артикулу');
   return false;
 }
+// Базу штрихкодов подгружаем заранее, как только человек начинает искать.
+$('search').addEventListener('focus', () => { void loadBarcodes(); }, { once: true });
 $('search').addEventListener('keydown', async event => {
   if (event.key !== 'Enter') return;
   const value = $('search').value.trim();
