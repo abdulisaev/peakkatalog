@@ -58,7 +58,7 @@
         <h2>Ассортимент <span id="result-count" aria-live="polite"></span></h2>
         <button id="bulk-add" class="primary small" type="button" hidden></button>
       </div>
-      <div id="grid" class="grid" aria-busy="true"></div>
+      <div id="grid" class="grid" aria-busy="true"><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div><div class="tile skeleton" aria-hidden="true"><span class="photo"></span><span class="line"></span><span class="line short"></span></div></div>
       <div id="pager" aria-hidden="true"></div>
     </section>
 
@@ -85,7 +85,7 @@
   <button type="button" id="cart-fab" class="cart-fab" hidden aria-label="Открыть корзину"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h2l2.6 12h10.9l2.5-8H6.3M9 20h.01M17 20h.01"/></svg>Корзина<b id="cart-fab-count">0</b></button>
   <dialog id="photo-dialog" aria-label="Фотография товара">
     <div class="viewer-bar"><span id="photo-title"></span><button class="close" id="photo-close" type="button" aria-label="Закрыть фото">×</button></div>
-    <div class="viewer-frame"><img id="photo-full" alt=""></div>
+    <div class="viewer-frame"><img id="photo-full" alt="" draggable="false"></div>
   </dialog>
   <dialog id="cart-dialog" class="cart-dialog" aria-labelledby="cart-title"></dialog>
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-text">

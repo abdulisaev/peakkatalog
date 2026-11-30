@@ -99,10 +99,15 @@ async function api(path, body, method = 'POST') {
 function storageRead(name, fallback) { try { return JSON.parse(localStorage.getItem(name)) ?? fallback; } catch { return fallback; } }
 function storageWrite(name, value) { try { localStorage.setItem(name, JSON.stringify(value)); return true; } catch { return false; } }
 function notify(message) {
-  $('toast').textContent = message;
-  $('toast').hidden = false;
+  const toast = $('toast');
+  toast.textContent = message;
+  toast.classList.remove('out');
+  toast.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3200);
+  toastTimer = setTimeout(() => {
+    toast.classList.add('out');
+    toastTimer = setTimeout(() => { toast.hidden = true; toast.classList.remove('out'); }, 260);
+  }, 3000);
 }
 function banner(message, warn = false) {
   $('notice').hidden = !message;
@@ -121,14 +126,14 @@ function photoSrc(kind, id) {
   if (window.PEAK_PHOTOS) return window.PEAK_PHOTOS[kind + '-' + Number(id)] ?? window.PEAK_PHOTOS['detail-' + Number(id)] ?? null;
   return (offline ? './' : '/') + 'photo/' + kind + '-' + Number(id) + '.' + (window.PEAK_PHOTO_FORMAT || 'jpg');
 }
-function photoMarkup(id, kind, label, eager = false) {
+function photoMarkup(id, kind, label, eager = false, ready = false) {
   const src = photoSrc(kind, id);
   if (!src) return `<span class="no-photo">${icons.peak}<span>Фото пока нет</span></span>`;
   // Плитки на телефонах и экранах с масштабом 125–200% получают фото 580 px вместо превью 250 px.
   const big = kind === 'thumb' ? photoSrc('detail', id) : null;
   const srcset = big && big !== src ? ` srcset="${safe(src)} 250w, ${safe(big)} 580w" sizes="(max-width: 760px) 48vw, 300px"` : '';
   const side = kind === 'thumb' ? 250 : 580;
-  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onload="this.classList.add('ready')" onerror="this.classList.add('ready')">`;
+  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"${ready ? ' class="ready"' : ''} onload="this.classList.add('ready')" onerror="this.classList.add('ready')">`;
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {
@@ -347,7 +352,7 @@ function renderFilterSheet() {
   $('filter-reset').disabled = !filterCount(f);
 }
 filterDialog.addEventListener('click', event => {
-  if (event.target === filterDialog) return filterDialog.close();
+  if (event.target === filterDialog) return closeDialog(filterDialog);
   const b = event.target.closest('button');
   if (!b) return;
   const scroll = $('filter-body').scrollTop;
@@ -357,8 +362,8 @@ filterDialog.addEventListener('click', event => {
     if (i >= 0) list.splice(i, 1); else list.push(b.dataset.value);
   } else if (b.dataset.sort != null) draftFilters.sort = b.dataset.sort;
   else if (b.id === 'filter-reset') draftFilters = { ...emptyFilters(), q: draftFilters.q };
-  else if (b.id === 'filter-apply') { state.f = draftFilters; filterDialog.close(); renderCatalog(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
-  else if (b.id === 'filter-close') return filterDialog.close();
+  else if (b.id === 'filter-apply') { state.f = draftFilters; closeDialog(filterDialog); renderCatalog(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  else if (b.id === 'filter-close') return closeDialog(filterDialog);
   else return;
   renderFilterSheet();
   $('filter-body').scrollTop = scroll;
@@ -479,12 +484,12 @@ function resetFilters() { setFilter(emptyFilters()); }
 $('grid').addEventListener('click', event => {
   if (event.target.closest('[data-reset]')) return resetFilters();
   const card = event.target.closest('[data-product]');
-  if (card) openProduct(card.dataset.product);
+  if (card) openFromTile(card.dataset.product, card);
 });
 
 // ---------- Карточка товара ----------
 let closingFromHistory = false;
-function openProduct(article, colorIndex = null, { enter = 0 } = {}) {
+function openProduct(article, colorIndex = null, { enter = 0, instant = false } = {}) {
   const p = state.byArticle.get(article);
   if (!p) return;
   const same = state.current?.article === article;
@@ -535,7 +540,7 @@ function openProduct(article, colorIndex = null, { enter = 0 } = {}) {
       <div class="pd">
         <div class="pd-media">
           <div class="pd-photo">
-            ${photoMarkup(photo, 'detail', p.n, true)}
+            ${photoMarkup(photo, 'detail', p.n, true, instant || (same && productDialog.open))}
             ${photoSrc('detail', photo) ? '<button type="button" class="pd-zoom" data-zoom aria-label="Открыть фото на весь экран"></button>' : ''}
             ${nav(-1)}${nav(1)}
             ${position >= 0 ? `<span class="pd-pos">${position + 1} / ${fmt.format(state.filtered.length)}</span>` : ''}
@@ -631,6 +636,7 @@ function setDraft(row, value) {
   if (n) state.draft.set(l.sku, n); else state.draft.delete(l.sku);
   const input = productDialog.querySelector(`input[data-row="${row}"]`);
   if (input) {
+    if (Number(input.value) !== n && !reducedMotion()) input.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'cubic-bezier(.22, 1, .36, 1)' });
     input.value = n;
     const stepper = input.closest('.stepper');
     stepper.classList.toggle('on', n > 0);
@@ -670,8 +676,9 @@ function springBack(el, transform = '') {
   setTimeout(() => { el.style.transition = ''; }, MOTION.back);
 }
 // Закрытие: шторка уезжает вниз с текущей позиции (с учётом скорости свайпа), фон плавно светлеет.
-function closeProduct({ velocity = 0 } = {}) {
+function closeProduct({ velocity = 0, gesture = false } = {}) {
   if (!productDialog.open || productDialog.classList.contains('closing')) return;
+  if (!gesture && morphBack()) return;
   const phone = isPhone();
   const duration = Math.round(phone ? Math.max(200, MOTION.close - velocity * 90) : 220);
   productDialog.style.setProperty('--close', duration + 'ms');
@@ -822,7 +829,7 @@ window.addEventListener('popstate', () => {
       if (commit && goTo(dx < 0 ? 1 : -1, { velocity: vx })) return;
       springBack(scroller);
     } else if (axis === 'y') {
-      if (dy > productDialog.clientHeight * 0.22 || (vy > 0.5 && dy > 30)) closeProduct({ velocity: vy });
+      if (dy > productDialog.clientHeight * 0.22 || (vy > 0.5 && dy > 30)) closeProduct({ velocity: vy, gesture: true });
       else springBack(productDialog);
     }
   };
@@ -853,15 +860,26 @@ function zoomAt(scale, cx, cy) {
 function showPhoto(src, title) {
   $('photo-title').textContent = title;
   full.src = src;
-  Object.assign(viewer, { scale: 1, x: 0, y: 0 });
+  Object.assign(viewer, { scale: 1, x: 0, y: 0, drag: null });
   paintViewer();
-  photoDialog.showModal();
+  photoDialog.style.removeProperty('--viewer-bg');
+  const from = productDialog.open ? productDialog.querySelector('.pd-photo') : null;
+  if (from && canMorph()) morph(from, () => photoDialog.showModal(), () => full);
+  else photoDialog.showModal();
 }
+function closeViewer() {
+  if (!photoDialog.open) return;
+  const to = productDialog.open ? productDialog.querySelector('.pd-photo') : null;
+  if (to && canMorph() && viewer.scale <= 1.01) morph(full, () => photoDialog.close(), () => to);
+  else closeDialog(photoDialog);
+}
+photoDialog.addEventListener('cancel', event => { event.preventDefault(); closeViewer(); });
 frame.addEventListener('wheel', e => { e.preventDefault(); zoomAt(viewer.scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
 frame.addEventListener('dblclick', e => zoomAt(viewer.scale > 1 ? 1 : 2.5, e.clientX, e.clientY));
 frame.addEventListener('pointerdown', e => {
   frame.setPointerCapture(e.pointerId);
   viewer.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  viewer.drag = viewer.pointers.size === 1 && viewer.scale <= 1.01 ? { x: e.clientX, y: e.clientY, dy: 0, t: performance.now() } : null;
   if (e.pointerType === 'touch' && viewer.pointers.size === 1) {
     const now = performance.now();
     if (now - viewer.tap < 300) zoomAt(viewer.scale > 1 ? 1 : 2.5, e.clientX, e.clientY);
@@ -879,10 +897,29 @@ frame.addEventListener('pointermove', e => {
     if (d0 > 0) zoomAt(viewer.scale * d1 / d0, (after[0].x + after[1].x) / 2, (after[0].y + after[1].y) / 2);
   } else if (after.length === 1 && viewer.scale > 1) {
     viewer.x += after[0].x - before[0].x; viewer.y += after[0].y - before[0].y; paintViewer();
+  } else if (after.length === 1 && viewer.drag) {
+    // Фото без увеличения тянется за пальцем вниз, фон светлеет — отпустить, чтобы закрыть.
+    viewer.drag.dy = after[0].y - viewer.drag.y;
+    const dy = Math.max(0, viewer.drag.dy);
+    full.style.transition = 'none';
+    full.style.transform = `translate3d(${(after[0].x - viewer.drag.x) * 0.5}px, ${dy}px, 0) scale(${1 - Math.min(0.18, dy / 1600)})`;
+    photoDialog.style.setProperty('--viewer-bg', String(1 - Math.min(0.7, dy / 500)));
   }
 });
-for (const type of ['pointerup', 'pointercancel']) frame.addEventListener(type, e => viewer.pointers.delete(e.pointerId));
-$('photo-close').onclick = () => photoDialog.close();
+for (const type of ['pointerup', 'pointercancel']) frame.addEventListener(type, e => {
+  viewer.pointers.delete(e.pointerId);
+  const drag = viewer.drag;
+  viewer.drag = null;
+  if (!drag || viewer.scale > 1.01) return;
+  const speed = drag.dy / Math.max(16, performance.now() - drag.t);
+  if (drag.dy > 110 || (speed > 0.6 && drag.dy > 40)) return closeViewer();
+  full.style.transition = `transform ${MOTION.back}ms ${MOTION.spring}`;
+  full.style.transform = '';
+  photoDialog.style.removeProperty('--viewer-bg');
+  setTimeout(() => { full.style.transition = ''; paintViewer(); }, MOTION.back);
+});
+$('photo-close').onclick = () => closeViewer();
+document.addEventListener('dragstart', event => { if (event.target.closest?.('.photo, .pd-photo, .swatch, .viewer-frame')) event.preventDefault(); });
 
 // ---------- Корзина ----------
 function available(line) {
@@ -944,12 +981,12 @@ function setCartQty(line, value) {
 cartDialog.addEventListener('click', async event => {
   if (event.target === cartDialog) {
     const r = cartDialog.getBoundingClientRect();
-    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) cartDialog.close();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) closeDialog(cartDialog);
     return;
   }
   const b = event.target.closest('button');
   if (!b) return;
-  if (b.hasAttribute('data-close')) cartDialog.close();
+  if (b.hasAttribute('data-close')) closeDialog(cartDialog);
   else if (b.dataset.cstep) { const line = cartLineFrom(b); setCartQty(line, line.qty + Number(b.dataset.cstep)); }
   else if (b.hasAttribute('data-remove')) {
     state.cart.delete(b.closest('[data-sku]').dataset.sku);
@@ -993,7 +1030,7 @@ async function submitCart(button) {
     } else await api('/api/orders', { id: state.orderId, items: lines.map(({ a, color, size, qty: n }) => ({ a, color, size, qty: n, s: seasonOf({ a }) })), ...(comment ? { comment } : {}) });
     state.cart.clear(); state.orderId = null; state.comment = '';
     saveCart(); updateCartCount();
-    cartDialog.close();
+    closeDialog(cartDialog);
     state.of.status = 'new';
     showSection('orders');
     renderCatalog();
@@ -1162,6 +1199,7 @@ function showSection(section) {
     if (name === section) $(name + '-tab').setAttribute('aria-current', 'page');
     else $(name + '-tab').removeAttribute('aria-current');
   }
+  if (!reducedMotion()) $(section).animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.22, 1, .36, 1)' });
   if (section === 'orders' && state.user) void loadOrders();
   updateCartFab();
   writeHash();
@@ -1514,7 +1552,7 @@ async function scanTick() {
   scan.timer = setTimeout(scanTick, scan.detector ? 160 : 70);
 }
 $('scan-button').onclick = () => openScanner();
-$('scan-close').onclick = () => scanDialog.close();
+$('scan-close').onclick = () => closeDialog(scanDialog);
 scanDialog.addEventListener('close', stopScanner);
 $('scan-torch').onclick = async () => {
   const track = scan.stream?.getVideoTracks()[0];
@@ -1531,6 +1569,111 @@ $('scan-manual').addEventListener('submit', async event => {
   if (await lookupCode(value, { quiet: true })) { scanDialog.close(); return; }
   scanStatus(barcodes.map?.size ? `«${value}» не найден. Проверьте цифры или ищите по артикулу.` : `«${value}» не найден: база штрихкодов ещё не выгружена из 1С. Можно ввести артикул.`);
 });
+
+// ---------- Движение: перелёт фото из плитки в карточку и обратно, плавное закрытие окон, шторки ----------
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// View Transitions: Chrome/Edge/Android, Safari 18+. В остальных браузерах — обычные анимации окон.
+const canMorph = () => typeof document.startViewTransition === 'function' && !reducedMotion();
+let morphing = false;
+function morph(fromEl, update, findTarget) {
+  if (morphing) { update(); return; }
+  morphing = true;
+  fromEl.style.viewTransitionName = 'peak-photo';
+  document.documentElement.classList.add('vt-running');
+  let target = null;
+  const transition = document.startViewTransition(() => {
+    fromEl.style.viewTransitionName = '';
+    update();
+    target = findTarget();
+    if (target) target.style.viewTransitionName = 'peak-photo';
+  });
+  const done = () => {
+    morphing = false;
+    document.documentElement.classList.remove('vt-running');
+    if (target) target.style.viewTransitionName = '';
+    fromEl.style.viewTransitionName = '';
+  };
+  transition.finished.then(done, done);
+}
+function preloadImage(src, wait = 280) {
+  if (!src) return Promise.resolve();
+  const img = new Image();
+  img.src = src;
+  return Promise.race([img.decode().catch(() => {}), new Promise(r => setTimeout(r, wait))]);
+}
+const tileOf = article => [...$('grid').querySelectorAll('.tile')].find(t => t.dataset.product === article) ?? null;
+// Открытие товара: фото «вылетает» из плитки и становится большим фото карточки.
+async function openFromTile(article, tile) {
+  const from = tile?.querySelector('.photo');
+  const p = state.byArticle.get(article);
+  if (!from || !p || !canMorph() || productDialog.open) return openProduct(article);
+  const color = p.colors.find(c => c.wh > 0) ?? p.colors[0];
+  await preloadImage(photoSrc('detail', color?.photo ?? p.photo));
+  morph(from, () => openProduct(article, null, { instant: true }), () => productDialog.querySelector('.pd-photo'));
+}
+// Закрытие кнопкой, Esc или «назад»: фото возвращается в свою плитку (страница подкручивается к ней).
+function morphBack() {
+  if (!canMorph() || !state.current) return false;
+  const tile = tileOf(state.current.article);
+  const from = productDialog.querySelector('.pd-photo');
+  if (!tile || !from) return false;
+  const r = tile.getBoundingClientRect();
+  let y = window.scrollY;
+  if (r.top < 70 || r.bottom > innerHeight - 20) y = Math.max(0, window.scrollY + r.top - (innerHeight - r.height) / 2);
+  state.pageScroll = y;
+  morph(from, () => { productDialog.close(); window.scrollTo(0, y); }, () => tile.querySelector('.photo'));
+  return true;
+}
+// Плавное закрытие любого окна: шторки уезжают вниз, панель — вправо, окна — растворяются.
+function closeDialog(d) {
+  if (!d.open || d.classList.contains('closing')) return;
+  if (reducedMotion()) return d.close();
+  d.classList.add('closing');
+  const done = () => {
+    if (!d.classList.contains('closing')) return;
+    d.classList.remove('closing');
+    d.style.transform = d.style.transition = '';
+    d.close();
+  };
+  d.addEventListener('animationend', function end(e) { if (e.target === d) { d.removeEventListener('animationend', end); done(); } });
+  setTimeout(done, 480);
+}
+for (const d of [filterDialog, cartDialog, scanDialog]) d.addEventListener('cancel', event => { event.preventDefault(); closeDialog(d); });
+// Шторки на телефоне можно смахнуть вниз (за полоску сверху или когда содержимое прокручено к началу).
+function sheetDrag(d, scrollSelector) {
+  let t = null;
+  d.addEventListener('touchstart', e => {
+    if (!isPhone() || e.touches.length !== 1 || d.classList.contains('closing') || e.target.closest('input,textarea,select,.stepper,video')) { t = null; return; }
+    const scroller = scrollSelector ? d.querySelector(scrollSelector) : d;
+    const y = e.touches[0].clientY;
+    t = { x: e.touches[0].clientX, y, dx: 0, dy: 0, axis: null, top: y - d.getBoundingClientRect().top < 60 || !scroller || scroller.scrollTop <= 0, samples: [] };
+  }, { passive: true });
+  d.addEventListener('touchmove', e => {
+    if (!t) return;
+    t.dx = e.touches[0].clientX - t.x; t.dy = e.touches[0].clientY - t.y;
+    t.samples.push([performance.now(), t.dy]);
+    if (t.samples.length > 6) t.samples.shift();
+    if (!t.axis && Math.hypot(t.dx, t.dy) > 8) t.axis = t.dy > 0 && Math.abs(t.dy) > Math.abs(t.dx) && t.top ? 'y' : 'none';
+    if (t.axis !== 'y') return;
+    e.preventDefault();
+    d.style.transition = 'none';
+    d.style.transform = `translate3d(0, ${Math.max(0, t.dy)}px, 0)`;
+  }, { passive: false });
+  const end = () => {
+    if (!t || t.axis !== 'y') { t = null; return; }
+    const [t0, y0] = t.samples[0] ?? [0, 0], [t1, y1] = t.samples.at(-1) ?? [1, 0];
+    const v = (y1 - y0) / Math.max(16, t1 - t0);
+    const dy = t.dy;
+    t = null;
+    if (dy > d.clientHeight * 0.25 || (v > 0.5 && dy > 30)) closeDialog(d);
+    else springBack(d);
+  };
+  d.addEventListener('touchend', end);
+  d.addEventListener('touchcancel', end);
+}
+sheetDrag(filterDialog, '.sheet-body');
+sheetDrag(cartDialog, null);
+sheetDrag(scanDialog, null);
 
 // Шапка не едет за прокруткой; когда она скрылась, корзина доступна плавающей кнопкой.
 let headerVisible = true;
