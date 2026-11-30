@@ -75,6 +75,8 @@ const state = {
   current: null, draft: new Map()
 };
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+// Фон в фото уже «впечён» (статическая версия) — браузеру не нужно смешивать слои.
+if (window.PEAK_PHOTO_BAKED) document.documentElement.classList.add('baked');
 const productDialog = $('product-dialog');
 const cartDialog = $('cart-dialog');
 const photoDialog = $('photo-dialog');
@@ -124,7 +126,7 @@ function photoSrc(kind, id) {
   if (id == null) return null;
   // Во встроенном файле лежат только крупные фото — их же браузер уменьшает для плиток.
   if (window.PEAK_PHOTOS) return window.PEAK_PHOTOS[kind + '-' + Number(id)] ?? window.PEAK_PHOTOS['detail-' + Number(id)] ?? null;
-  return (offline ? './' : '/') + 'photo/' + kind + '-' + Number(id) + '.' + (window.PEAK_PHOTO_FORMAT || 'jpg');
+  return (offline ? './' : '/') + 'photo/' + kind + '-' + Number(id) + '.' + (window.PEAK_PHOTO_FORMAT || 'jpg') + (window.PEAK_PHOTO_VERSION ? '?v=' + window.PEAK_PHOTO_VERSION : '');
 }
 function photoMarkup(id, kind, label, eager = false, ready = false) {
   const src = photoSrc(kind, id);
@@ -133,7 +135,7 @@ function photoMarkup(id, kind, label, eager = false, ready = false) {
   const big = kind === 'thumb' ? photoSrc('detail', id) : null;
   const srcset = big && big !== src ? ` srcset="${safe(src)} 250w, ${safe(big)} 580w" sizes="(max-width: 760px) 48vw, 300px"` : '';
   const side = kind === 'thumb' ? 250 : 580;
-  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async"${ready ? ' class="ready"' : ''} onload="this.classList.add('ready')" onerror="this.classList.add('ready')">`;
+  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" draggable="false"${ready ? ' class="ready"' : ''} onload="this.classList.add('ready');this.parentNode.classList.add('loaded')" onerror="this.classList.add('ready');this.parentNode.classList.add('loaded')">`;
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {
@@ -405,7 +407,7 @@ function tile(p, index) {
   const colorsNote = p.colors.length > 1 ? `${p.colors.length} ${plural(p.colors.length, 'цвет', 'цвета', 'цветов')}` : safe(p.colors[0]?.color || '');
   const stat = (label, value) => value == null ? '' : `<span><small>${label}</small><b class="${value > 0 ? '' : 'zero'}">${qty(value)}</b></span>`;
   return `<button class="tile" type="button" data-product="${safe(p.a)}" style="--i:${index % PAGE}">
-    <span class="photo">${photoMarkup(p.photo, 'thumb', p.n, index < 4)}
+    <span class="photo ${photoSrc('thumb', p.photo) ? '' : 'loaded'}">${photoMarkup(p.photo, 'thumb', p.n, index < 4)}
       ${p.s ? `<span class="tag season">${safe(p.s)}</span>` : ''}
       ${storeView && p.absent ? '<span class="tag absent">Нет у вас</span>' : ''}</span>
     <span class="tile-body">
@@ -514,6 +516,33 @@ function swatchesBlock(p, ci) {
     return `<button type="button" class="swatch ${x.wh > 0 ? '' : 'off'}" data-color="${i}" aria-pressed="${i === ci}" aria-label="${safe(x.color || 'Без цвета')}, на Лиственной ${x.wh} шт.">${src ? `<img src="${safe(src)}" alt="" loading="lazy" draggable="false">` : `<span class="dot">${safe((x.color || '?').slice(0, 2))}</span>`}</button>`;
   }).join('');
 }
+// ---------- Цены: видны только в открытой карточке ----------
+let priceIndex = null;
+function priceTable() {
+  if (priceIndex) return priceIndex;
+  const src = window.PEAK_DEMO_DATA?.prices ?? window.PEAK_PRICES ?? null;
+  priceIndex = { base: new Map(), variant: new Map() };
+  for (const [a, v] of Object.entries(src?.base ?? {})) priceIndex.base.set(a.trim().toUpperCase(), Number(v));
+  for (const [a, c, z, v] of src?.variants ?? []) priceIndex.variant.set(key(a, c, z), Number(v));
+  return priceIndex;
+}
+function priceOf(article, color, size) {
+  const t = priceTable();
+  const v = t.variant.get(key(article, color, size)) ?? t.base.get(String(article).trim().toUpperCase());
+  return Number.isFinite(v) && v > 0 ? v : null;
+}
+const moneyFmt = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
+function priceHTML(p, c) {
+  const t = priceTable();
+  if (!t.base.size && !t.variant.size) return '';
+  const lines = (c?.lines ?? []).filter(l => !hasStock() || l.wh > 0 || l.store > 0);
+  const values = (lines.length ? lines.map(l => priceOf(p.a, c.color, l.size)) : [priceOf(p.a, c?.color ?? '', '')]).filter(v => v != null);
+  if (!values.length) return '';
+  const min = Math.min(...values), max = Math.max(...values);
+  const text = moneyFmt.format(min).replace(/\s/g, '\u2009');
+  return `<span class="pd-price" aria-label="Цена ${min < max ? 'от ' : ''}${moneyFmt.format(min)} рублей">${min < max ? '<small>от</small>' : ''}${text}<span class="rub">₽</span></span>`;
+}
+
 function infoBlock(p, ci, draft) {
   const c = p.colors[ci];
   const storeView = canOrder();
@@ -537,7 +566,7 @@ function infoBlock(p, ci, draft) {
   }).join('');
   return `<p class="pd-eyebrow">${[p.s, ...p.c.split(' · ')].filter(Boolean).map(safe).join(' · ')}</p>
     <h2 class="pd-title" tabindex="-1">${safe(p.n)}</h2>
-    <button type="button" class="pd-code" data-copy="${safe(p.a)}" aria-label="Скопировать артикул ${safe(p.a)}">${safe(p.a)}${icons.copy}<span class="copy-status" role="status"></span></button>
+    <div class="pd-meta"><button type="button" class="pd-code" data-copy="${safe(p.a)}" aria-label="Скопировать артикул ${safe(p.a)}">${safe(p.a)}${icons.copy}<span class="copy-status" role="status"></span></button>${priceHTML(p, c)}</div>
     <p class="pd-color">Цвет <b>${safe(c?.color || '—')}</b>${c?.photo == null && p.photo != null ? ' · фото модели' : ''}</p>
     ${rows ? `<div class="pd-sizes-head"><h3>Размеры</h3>${storeView ? '<span><i class="need-dot"></i>нет у вас</span>' : ''}</div><ul class="size-list">${rows}</ul>`
       : '<p class="detail-note">Этого цвета сейчас нет на Лиственной.</p>'}
@@ -547,7 +576,8 @@ function infoBlock(p, ci, draft) {
 }
 function pageHTML(p, ci, { ready = false, draft = new Map() } = {}) {
   const colors = p.colors.length > 1 ? `<div class="pd-colors" role="group" aria-label="Цвет">${swatchesBlock(p, ci)}</div>` : '';
-  return `<div class="pd"><div class="pd-media"><div class="pd-photo">${photoBlock(p, ci, ready)}</div>${colors}</div>
+  const loaded = ready || !photoSrc('detail', p.colors[ci]?.photo ?? p.photo);
+  return `<div class="pd"><div class="pd-media"><div class="pd-photo ${loaded ? 'loaded' : ''}">${photoBlock(p, ci, ready)}</div>${colors}</div>
     <div class="pd-info">${infoBlock(p, ci, draft)}</div></div>`;
 }
 function barHTML(p, ci) {
@@ -579,9 +609,11 @@ function openProduct(article, colorIndex = null, { animate = true } = {}) {
   const ci = colorIndex ?? (same ? state.current.color : pickColor(p));
   const colorChanged = same && ci !== state.current.color;
   state.current = { article, color: ci };
-  clearPeek();
+  // Тот же товар (другой цвет, после добавления в корзину) — соседние страницы остаются готовыми.
+  if (!same) clearPeek();
   if (!productDialog.open) {
     productDialog.innerHTML = `
+      <div class="pd-surface" aria-hidden="true"></div>
       <div class="pd-float">
         <button type="button" class="round" data-share aria-label="Скопировать ссылку на товар" title="Ссылка на товар">${icons.link}</button>
         <button type="button" class="round" data-close aria-label="Закрыть">${icons.close}</button>
@@ -594,7 +626,9 @@ function openProduct(article, colorIndex = null, { animate = true } = {}) {
   } else if (same) {
     const page = currentPage();
     if (colorChanged) {
-      page.querySelector('.pd-photo').innerHTML = photoBlock(p, ci, false);
+      const box = page.querySelector('.pd-photo');
+      box.classList.toggle('loaded', !photoSrc('detail', p.colors[ci]?.photo ?? p.photo));
+      box.innerHTML = photoBlock(p, ci, false);
       page.querySelector('.pd-colors')?.replaceChildren(...new DOMParser().parseFromString(swatchesBlock(p, ci), 'text/html').body.children);
     }
     page.querySelector('.pd-info').innerHTML = infoBlock(p, ci, state.draft);
@@ -610,6 +644,7 @@ function openProduct(article, colorIndex = null, { animate = true } = {}) {
   const hit = currentPage().querySelector('.size-row.hit');
   if (hit && !same) requestAnimationFrame(() => hit.scrollIntoView({ block: 'center' }));
   preloadNeighbors(state.filtered.findIndex(x => x.a === p.a));
+  scheduleNeighbors(same ? 120 : animate ? 380 : 520);
 }
 // ---------- Остатки других магазинов ----------
 function netTitle(l) {
@@ -685,100 +720,177 @@ function preloadNeighbors(position) {
     const img = new Image(); img.decoding = 'async'; img.src = src; img.decode?.().catch(() => {});
   }
 }
-function springBack(el) {
-  if (reducedMotion()) { el.style.transform = ''; return; }
-  const from = getComputedStyle(el).transform;
+// ---------- Пружина: отпущенная карточка продолжает движение со скоростью пальца и мягко останавливается ----------
+// Траектория считается заранее и проигрывается браузером на видеокарте (WAAPI), не нагружая основной поток.
+function spring(from, to, v0 = 0, ratio = 1, stiffness = 380) {
+  const damping = 2 * Math.sqrt(stiffness) * ratio;
+  let x = from - to, v = v0 * 1000, t = 0, k = 0;
+  const dt = 1 / 240, values = [from];
+  while (t < 1.4) {
+    v += (-stiffness * x - damping * v) * dt;
+    x += v * dt;
+    t += dt;
+    if (++k % 4 === 0) values.push(to + x);
+    if (Math.abs(x) < 0.5 && Math.abs(v) < 12) break;
+  }
+  values.push(to);
+  return { values, duration: Math.max(140, Math.round(t * 1000)) };
+}
+// targets: [{ el, tpl: value => transform, offset }]
+function animateSpring(targets, from, to, v0 = 0, ratio = 1, stiffness = 380) {
+  if (reducedMotion()) return targets.map(({ el, tpl, offset = 0 }) => el.animate([{ transform: tpl(to + offset) }], { duration: 1, fill: 'forwards' }));
+  const { values, duration } = spring(from, to, v0, ratio, stiffness);
+  pager.curve = { values, duration };
+  return targets.map(({ el, tpl, offset = 0 }) => el.animate(values.map(v => ({ transform: tpl(v + offset) })), { duration, easing: 'linear', fill: 'forwards' }));
+}
+const tx = v => `translate3d(${v}px, 0, 0)`;
+const ty = v => `translate3d(0, ${v}px, 0)`;
+function springBack(el, from = 0, v0 = 0) {
   el.style.transform = '';
-  el.animate([{ transform: from === 'none' ? 'none' : from }, { transform: 'none' }], { duration: MOTION.back, easing: MOTION.spring });
+  const [anim] = animateSpring([{ el, tpl: ty }], from, 0, v0, 0.82);
+  anim.finished.catch(() => {}).then(() => anim.cancel());
 }
 
 // ---------- Пейджер: листание товаров ----------
-const pager = { peek: null, dir: 0, article: null, busy: false, queue: 0 };
-function clearPeek() {
-  pager.queue = 0;
-  pager.peek?.remove();
-  Object.assign(pager, { peek: null, dir: 0, article: null });
-  const cur = currentPage();
-  if (cur) cur.style.transform = '';
-}
+// Соседние товары слева и справа отрисованы заранее (в простое) и лежат за краями экрана.
+const pager = { pages: {}, busy: false, queue: 0, idle: 0, token: 0, anims: null, dir: 0, curve: null };
+const viewportEl = () => productDialog.querySelector('.pd-viewport');
 function neighbor(dir) {
   const i = state.filtered.findIndex(x => x.a === state.current?.article);
   return i < 0 ? null : state.filtered[i + dir] ?? null;
 }
-// Соседняя страница справа (dir = 1) или слева (dir = -1), отрисованная заранее.
-function ensurePeek(dir) {
-  if (pager.peek && pager.dir === dir) return pager.peek;
-  pager.peek?.remove();
-  pager.peek = null;
-  const next = neighbor(dir);
-  if (!next) { pager.dir = 0; return null; }
-  const page = document.createElement('div');
-  page.className = 'pd-scroll peek';
-  page.setAttribute('aria-hidden', 'true');
-  page.innerHTML = pageHTML(next, pickColor(next), { ready: true });
-  page.style.transform = `translate3d(${dir * 100}%, 0, 0)`;
-  productDialog.querySelector('.pd-viewport').append(page);
-  Object.assign(pager, { peek: page, dir, article: next.a });
-  return page;
+function buildPage(product) {
+  const el = document.createElement('div');
+  el.className = 'pd-scroll peek';
+  el.setAttribute('aria-hidden', 'true');
+  el.dataset.article = product.a;
+  el.innerHTML = pageHTML(product, pickColor(product), { ready: true });
+  return el;
 }
+function preparePage(dir) {
+  const next = neighbor(dir);
+  const have = pager.pages[dir];
+  if (!next) { have?.remove(); delete pager.pages[dir]; return null; }
+  if (have && have.dataset.article === next.a && !have.dataset.stale) return have;
+  const el = buildPage(next);
+  el.style.transform = `translate3d(${dir * 100}%, 0, 0)`;
+  if (have) have.replaceWith(el); else viewportEl().append(el);
+  pager.pages[dir] = el;
+  return el;
+}
+function scheduleNeighbors(delay = 0) {
+  clearTimeout(pager.idle);
+  pager.idle = setTimeout(() => {
+    const run = () => { if (productDialog.open && !pager.busy && !productDialog.classList.contains('hero')) { preparePage(1); preparePage(-1); } };
+    if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 500 }); else run();
+  }, delay);
+}
+function clearPeek() {
+  clearTimeout(pager.idle);
+  pager.queue = 0;
+  for (const el of Object.values(pager.pages)) el.remove();
+  pager.pages = {};
+  const cur = currentPage();
+  if (cur) cur.style.transform = '';
+}
+// Положение во время жеста: текущая страница и обе соседние сдвигаются вместе.
 function setPager(dx) {
   const cur = currentPage();
   const w = cur.clientWidth;
-  cur.style.transform = `translate3d(${dx}px, 0, 0)`;
-  if (pager.peek) pager.peek.style.transform = `translate3d(${pager.dir * w + dx}px, 0, 0)`;
+  cur.style.transform = tx(dx);
+  for (const [dir, el] of Object.entries(pager.pages)) el.style.transform = tx(Number(dir) * w + dx);
 }
-// Довести листание до конца (commit) или вернуть страницу на место.
-async function settlePager(dx, commit, velocity = 0) {
+// Довести листание: dir = 1/-1 — перейти к соседнему, 0 — вернуть на место. velocity — скорость пальца, пикс/мс.
+async function settlePager(dx, dir, velocity = 0, stiffness = 380) {
   const cur = currentPage();
-  const peek = pager.peek;
   const w = cur.clientWidth;
-  if (commit && !peek) commit = false;
-  const target = commit ? -pager.dir * w : 0;
-  const remaining = Math.abs(target - dx);
-  let duration = Math.round(Math.min(420, Math.max(200, 420 * remaining / w)));
-  if (Math.abs(velocity) > 0.3) duration = Math.round(Math.max(170, Math.min(duration, remaining / Math.abs(velocity) * 1.6)));
-  if (pager.queue) duration = Math.min(duration, 190);
-  if (reducedMotion()) duration = 1;
+  if (dir && !pager.pages[dir]) dir = 0;
   pager.busy = true;
-  const easing = commit ? MOTION.page : MOTION.spring;
-  const anims = [cur.animate([{ transform: `translate3d(${dx}px, 0, 0)` }, { transform: `translate3d(${target}px, 0, 0)` }], { duration, easing, fill: 'forwards' })];
-  if (peek) anims.push(peek.animate([{ transform: `translate3d(${pager.dir * w + dx}px, 0, 0)` }, { transform: `translate3d(${pager.dir * w + target}px, 0, 0)` }], { duration, easing, fill: 'forwards' }));
+  const targets = [{ el: cur, tpl: tx, offset: 0 }, ...Object.entries(pager.pages).map(([d, el]) => ({ el, tpl: tx, offset: Number(d) * w }))];
+  for (const t of targets) t.el.style.transform = '';
+  const token = ++pager.token;
+  const anims = animateSpring(targets, dx, -dir * w, velocity, dir ? 1 : 0.8, pager.queue ? 1100 : stiffness);
+  pager.anims = anims;
+  pager.dir = dir;
   await Promise.all(anims.map(a => a.finished.catch(() => {})));
-  if (commit) promotePeek();
-  else { clearPeek(); }
+  // Движение перехватили пальцем или новым нажатием — дальше управляет новый жест.
+  if (token !== pager.token) return;
+  pager.anims = null;
+  if (dir) promotePage(dir);
+  else for (const t of targets) t.el.style.transform = t.offset ? tx(t.offset) : '';
   for (const a of anims) a.cancel();
   pager.busy = false;
-  // Быстрые повторные нажатия стрелок не теряются: выполняем их по очереди.
-  if (pager.queue) { const dir = Math.sign(pager.queue); pager.queue -= dir; slideTo(dir, { fast: true }); }
+  if (pager.queue) { const next = Math.sign(pager.queue); pager.queue -= next; slideTo(next); }
+  else scheduleNeighbors(60);
 }
-function promotePeek() {
+function promotePage(dir) {
   const old = currentPage();
-  const page = pager.peek;
-  const article = pager.article;
-  old.remove();
+  const page = pager.pages[dir];
+  const w = old.clientWidth;
+  pager.pages[-dir]?.remove();
+  // Старая страница становится соседней с другой стороны — назад можно вернуться мгновенно.
+  old.classList.replace('current', 'peek');
+  old.setAttribute('aria-hidden', 'true');
+  old.dataset.article = state.current.article;
+  old.dataset.stale = '1';
+  for (const input of old.querySelectorAll('input[data-row]')) input.value = 0;
+  old.style.transform = tx(-dir * w);
   page.classList.replace('peek', 'current');
   page.removeAttribute('aria-hidden');
   page.style.transform = '';
-  Object.assign(pager, { peek: null, dir: 0, article: null });
-  const p = state.byArticle.get(article);
+  pager.pages = { [-dir]: old };
+  const p = state.byArticle.get(page.dataset.article);
   state.hit = null;
   state.draft = new Map();
-  state.current = { article, color: pickColor(p) };
+  state.current = { article: p.a, color: pickColor(p) };
   markCurrentTitle();
   renderBar();
   writeHash();
   $('product-title').focus({ preventScroll: true });
-  preloadNeighbors(state.filtered.findIndex(x => x.a === article));
+  preloadNeighbors(state.filtered.findIndex(x => x.a === p.a));
 }
-// Стрелки и клавиши: та же анимация, что и при свайпе.
-function slideTo(dir, { fast = false } = {}) {
-  if (pager.busy) { pager.queue = Math.max(-5, Math.min(5, pager.queue + dir)); return true; }
-  if (!ensurePeek(dir)) {
+// Перехват летящей страницы: остановить пружину там, где она сейчас, и узнать её скорость.
+// promote — засчитать переход, даже если страница не прошла половину пути.
+function catchPager(promote = false) {
+  const cur = currentPage();
+  const w = cur.clientWidth;
+  const x = new DOMMatrixReadOnly(getComputedStyle(cur).transform).m41;
+  let v = 0;
+  const anim = pager.anims?.[0], curve = pager.curve;
+  if (anim && curve && curve.values.length > 2) {
+    const step = curve.duration / (curve.values.length - 1);
+    const i = Math.max(0, Math.min(curve.values.length - 2, Math.floor((anim.currentTime ?? 0) / step)));
+    v = (curve.values[i + 1] - curve.values[i]) / step;
+  }
+  const dir = pager.dir;
+  pager.token++;
+  for (const a of pager.anims ?? []) a.cancel();
+  pager.anims = null;
+  pager.busy = false;
+  pager.queue = 0;
+  let base = x, promoted = false;
+  if (dir && (promote || Math.abs(x) > w / 2)) { promotePage(dir); base = x + dir * w; promoted = true; }
+  setPager(base);
+  return { base, v, dir, promoted };
+}
+// Стрелки и клавиши: та же пружина, что и при свайпе. Новое нажатие во время листания подхватывает движение без остановки.
+function slideTo(dir) {
+  if (pager.busy && pager.anims) {
+    const moving = pager.dir;
+    const { base, v, promoted } = catchPager(moving === dir);
+    const target = moving === dir || promoted ? dir : 0;
+    if (target) preparePage(target);
+    void settlePager(base, target, v, 560);
+    return true;
+  }
+  if (pager.busy) return true;
+  if (!preparePage(dir)) {
     const cur = currentPage();
-    if (!reducedMotion()) cur.animate([{ transform: 'none' }, { transform: `translate3d(${-dir * 24}px, 0, 0)` }, { transform: 'none' }], { duration: 320, easing: MOTION.ease });
+    if (!reducedMotion()) cur.animate([{ transform: 'none' }, { transform: tx(-dir * 24) }, { transform: 'none' }], { duration: 340, easing: MOTION.ease });
     return false;
   }
-  void settlePager(0, true, fast ? dir * -6 : 0);
+  // Клавиши и стрелки — пружина пожёстче: короткий отклик без «хвоста».
+  void settlePager(0, dir, 0, 560);
   return true;
 }
 
@@ -791,14 +903,19 @@ function closeProduct({ velocity = 0, gesture = false } = {}) {
   if (!gesture && heroClose()) return;
   if (reducedMotion()) return productDialog.close();
   const phone = isPhone();
-  const duration = Math.round(phone ? Math.max(200, MOTION.close - velocity * 90) : 220);
-  productDialog.style.setProperty('--close', duration + 'ms');
+  let anim;
+  if (phone) {
+    // Шторка уезжает вниз с того места и с той скоростью, с какой её отпустили.
+    const m = /translate3d\(0px, (-?[\d.]+)px/.exec(productDialog.style.transform);
+    const from = m ? Number(m[1]) : 0;
+    productDialog.style.transform = '';
+    [anim] = animateSpring([{ el: productDialog, tpl: ty }], from, productDialog.offsetHeight + 20, Math.max(velocity, 0.6), 1);
+    productDialog.style.setProperty('--close', anim.effect.getTiming().duration + 'ms');
+  } else {
+    productDialog.style.setProperty('--close', '220ms');
+    anim = productDialog.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate3d(0, 10px, 0) scale(.97)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+  }
   productDialog.classList.add('closing');
-  const from = getComputedStyle(productDialog).transform;
-  const anim = productDialog.animate(phone
-    ? [{ transform: from === 'none' ? 'none' : from }, { transform: 'translate3d(0, 100%, 0)' }]
-    : [{ transform: 'none', opacity: 1 }, { transform: 'translate3d(0, 10px, 0) scale(.97)', opacity: 0 }],
-  { duration, easing: phone ? MOTION.sheet : 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
   anim.finished.catch(() => {}).then(() => {
     productDialog.close();
     productDialog.classList.remove('closing');
@@ -903,12 +1020,19 @@ window.addEventListener('popstate', () => {
   let t = null;
   const rubber = (d, limit) => limit * (1 - 1 / (Math.abs(d) / limit + 1)) * Math.sign(d);
   productDialog.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1 || pager.busy || productDialog.classList.contains('closing') || productDialog.classList.contains('hero')
-      || e.target.closest('input,.stepper,.pd-colors,.table-wrap')) { t = null; return; }
+    if (e.touches.length !== 1 || productDialog.classList.contains('closing') || productDialog.classList.contains('hero')) { t = null; return; }
+    // Палец лёг на летящую страницу — она останавливается под пальцем и дальше двигается за ним.
+    if (pager.busy && pager.anims) {
+      const { base } = catchPager();
+      productDialog.querySelector('.pd-viewport').classList.add('dragging');
+      t = { x: e.touches[0].clientX, y: e.touches[0].clientY, axis: 'x', base, dx: 0, dy: 0, top: false, samples: [] };
+      return;
+    }
+    if (pager.busy || e.target.closest('input,.stepper,.pd-colors,.table-wrap')) { t = null; return; }
     const cur = currentPage();
     const y = e.touches[0].clientY;
     const handle = y - productDialog.getBoundingClientRect().top < 44;
-    t = { x: e.touches[0].clientX, y, axis: null, dx: 0, dy: 0, top: cur.scrollTop <= 0 || handle, samples: [] };
+    t = { x: e.touches[0].clientX, y, axis: null, base: 0, dx: 0, dy: 0, top: cur.scrollTop <= 0 || handle, samples: [] };
   }, { passive: true });
   productDialog.addEventListener('touchmove', e => {
     if (!t) return;
@@ -922,9 +1046,9 @@ window.addEventListener('popstate', () => {
     }
     if (t.axis === 'x') {
       e.preventDefault();
-      const dir = t.dx < 0 ? 1 : -1;
-      const peek = ensurePeek(dir);
-      setPager(peek ? t.dx : rubber(t.dx, 80));
+      const x = t.base + t.dx;
+      const peek = x === 0 || (pager.pages[x < 0 ? 1 : -1] ?? preparePage(x < 0 ? 1 : -1));
+      setPager(peek ? x : rubber(x, 80));
     } else if (t.axis === 'y') {
       e.preventDefault();
       productDialog.style.transform = `translate3d(0, ${t.dy > 0 ? t.dy : rubber(t.dy, 40)}px, 0)`;
@@ -932,7 +1056,8 @@ window.addEventListener('popstate', () => {
   }, { passive: false });
   const end = () => {
     if (!t) return;
-    const { axis, dx, dy, samples } = t;
+    const { axis, dy, samples } = t;
+    const dx = t.base + t.dx;
     t = null;
     productDialog.querySelector('.pd-viewport')?.classList.remove('dragging');
     const [t0, x0, y0] = samples[0] ?? [0, 0, 0];
@@ -940,12 +1065,14 @@ window.addEventListener('popstate', () => {
     const vx = (x1 - x0) / Math.max(16, t1 - t0), vy = (y1 - y0) / Math.max(16, t1 - t0);
     if (axis === 'x') {
       const w = currentPage().clientWidth;
-      const shown = pager.peek ? dx : rubber(dx, 80);
-      const commit = Boolean(pager.peek) && (Math.abs(dx) > w * 0.22 || (Math.abs(vx) > 0.4 && Math.abs(dx) > 20 && Math.sign(vx) === Math.sign(dx)));
-      void settlePager(shown, commit, vx);
+      const dir = dx < 0 ? 1 : -1;
+      const has = Boolean(pager.pages[dir]);
+      const shown = has ? dx : rubber(dx, 80);
+      const commit = has && (Math.abs(dx) > w * 0.22 || (Math.abs(vx) > 0.35 && Math.abs(dx) > 16 && Math.sign(vx) === Math.sign(dx)));
+      void settlePager(shown, commit ? dir : 0, vx);
     } else if (axis === 'y') {
       if (dy > productDialog.clientHeight * 0.22 || (vy > 0.5 && dy > 30)) closeProduct({ velocity: vy, gesture: true });
-      else springBack(productDialog);
+      else springBack(productDialog, Math.max(0, dy), vy);
     }
   };
   productDialog.addEventListener('touchend', end);

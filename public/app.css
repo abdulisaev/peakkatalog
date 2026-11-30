@@ -104,7 +104,7 @@ svg { flex: none; }
 .primary:active:not(:disabled), .secondary:active:not(:disabled), .ghost:active:not(:disabled), .round:active, .opt:active, .pill:active, .tile:active { transform: scale(.97); }
 .small { min-height: 38px; padding: 0 16px; font-size: .85rem; }
 .link { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; font-size: inherit; }
-.round { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; background: color-mix(in srgb, var(--surface) 82%, transparent); backdrop-filter: blur(14px) saturate(1.6); -webkit-backdrop-filter: blur(14px) saturate(1.6); color: var(--ink); box-shadow: var(--shadow-sm), inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent); transition: transform .12s var(--ease), background .2s; }
+.round { width: 40px; height: 40px; border-radius: 999px; display: grid; place-items: center; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm), inset 0 0 0 1px color-mix(in srgb, var(--ink) 8%, transparent); transition: transform .12s var(--ease), background .2s; }
 .round:hover { background: var(--surface); }
 .round svg, .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .close { flex: none; width: 40px; height: 40px; border-radius: 999px; font-size: 1.4rem; line-height: 1; background: var(--soft); color: var(--ink); }
@@ -219,15 +219,17 @@ select { padding-right: 34px; appearance: none;
 /* ---------- Плитки товаров ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 36px 20px; }
 .grid[aria-busy=true] { min-height: 300px; }
-.tile { display: flex; flex-direction: column; text-align: left; min-width: 0; animation: tile-in .45s var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms); transition: transform .15s var(--ease); }
+.tile { content-visibility: auto; contain-intrinsic-size: auto 330px; display: flex; flex-direction: column; text-align: left; min-width: 0; animation: tile-in .45s var(--ease) both; animation-delay: calc(var(--i, 0) * 18ms); transition: transform .15s var(--ease); }
 @keyframes tile-in { from { opacity: 0; transform: translateY(10px); } }
 .photo { position: relative; aspect-ratio: 1; background: var(--soft); border-radius: var(--r); display: grid; place-items: center; overflow: hidden; width: 100%; isolation: isolate; }
 .photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; padding: 9%; mix-blend-mode: multiply; opacity: 0; transition: transform .5s var(--ease), opacity .35s ease; }
 .photo img.ready, .pd-photo img.ready { opacity: 1; }
 /* Пока фото грузится — мягкий бегущий блик вместо пустого места */
-.photo:has(img:not(.ready))::before, .pd-photo:has(img:not(.ready))::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .55) 50%, transparent 70%); background-size: 220% 100%; animation: shimmer 1.3s linear infinite; }
+.photo:not(.loaded)::before, .pd-photo:not(.loaded)::before { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgb(255 255 255 / .55) 50%, transparent 70%); background-size: 220% 100%; animation: shimmer 1.3s linear infinite; }
 @keyframes shimmer { from { background-position: 120% 0; } to { background-position: -120% 0; } }
 @media (prefers-color-scheme: dark) { .photo { background: #f2f2f4; } }
+.baked .photo, .baked .pd-photo, .baked .hero-clone, .baked .swatch { background: #f5f5f7; }
+.baked .photo img, .baked .pd-photo img, .baked .hero-clone img, .baked .swatch img { mix-blend-mode: normal; }
 .tile:hover .photo img { transform: scale(1.045); }
 .no-photo { display: grid; place-items: center; gap: 8px; color: #9a9aa2; font-size: .78rem; font-weight: 500; }
 .no-photo svg { width: 44px; height: 34px; opacity: .22; color: #000; }
@@ -279,6 +281,8 @@ dialog.enter::backdrop { animation: fade-in .28s ease-out; }
 /* ---------- Карточка товара ---------- */
 .product-dialog { width: min(1120px, calc(100% - 48px)); height: min(820px, calc(100dvh - 48px)); max-height: none; overflow: hidden; position: fixed; flex-direction: column; }
 .product-dialog[open] { display: flex; }
+.product-dialog { background: transparent; box-shadow: none; }
+.pd-surface { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--surface); box-shadow: var(--shadow-lg); pointer-events: none; }
 .product-dialog.enter { animation: pd-in .34s cubic-bezier(.22, 1, .36, 1); }
 @keyframes pd-in { from { transform: translate3d(0, 16px, 0) scale(.97); opacity: 0; } }
 .product-dialog.closing::backdrop { animation: fade-out var(--close, .3s) ease forwards; }
@@ -291,14 +295,12 @@ dialog.enter::backdrop { animation: fade-in .28s ease-out; }
 /* Перелёт фото из плитки в карточку и обратно */
 .hero-clone { position: fixed; z-index: 30; transform-origin: 0 0; background: #f4f4f6; overflow: hidden; pointer-events: none; will-change: transform; }
 .hero-clone img { width: 100%; height: 100%; object-fit: contain; padding: 7%; mix-blend-mode: multiply; }
-.product-dialog.hero-in { animation: hero-surface-in .34s ease both; }
-@keyframes hero-surface-in { from { background-color: transparent; box-shadow: none; } }
+.product-dialog.hero-in .pd-surface { animation: fade-in .34s ease both; }
 .product-dialog.hero-in::before, .product-dialog.hero-in .pd-float, .product-dialog.hero-in .pd-info, .product-dialog.hero-in .pd-colors, .product-dialog.hero-in .pd-bar { animation: hero-content-in .42s .05s cubic-bezier(.22, 1, .36, 1) both; }
 @keyframes hero-content-in { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
 .product-dialog.hero-in::backdrop { animation: fade-in .34s ease-out; }
 .product-dialog.hero-in .pd-viewport > .pd-scroll { background: transparent; }
-.product-dialog.hero-out { animation: hero-surface-out .3s ease forwards; }
-@keyframes hero-surface-out { to { background-color: transparent; box-shadow: none; } }
+.product-dialog.hero-out .pd-surface { animation: fade-out .3s ease forwards; }
 .product-dialog.hero-out::before, .product-dialog.hero-out .pd-float, .product-dialog.hero-out .pd-info, .product-dialog.hero-out .pd-colors, .product-dialog.hero-out .pd-bar { animation: hero-content-out .2s ease forwards; }
 @keyframes hero-content-out { to { opacity: 0; } }
 .product-dialog.hero-out .pd-viewport > .pd-scroll { background: transparent; }
@@ -330,6 +332,10 @@ dialog.enter::backdrop { animation: fade-in .28s ease-out; }
 .pd-code { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font: 500 .85rem ui-monospace, "SF Mono", Menlo, Consolas, monospace; border-radius: 6px; padding: 2px 0; }
 .pd-code svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; }
 .pd-code:hover { color: var(--ink); }
+.pd-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-top: 6px; }
+.pd-price { flex: none; color: var(--ink-2, var(--muted)); font-size: 1rem; font-weight: 500; letter-spacing: -.01em; font-variant-numeric: tabular-nums; white-space: nowrap; opacity: .82; }
+.pd-price small { font-size: .78em; font-weight: 450; color: var(--muted); margin-right: .3em; }
+.pd-price .rub { margin-left: .18em; font-size: .86em; font-weight: 450; color: var(--muted); }
 .copy-status { font: 500 .78rem -apple-system, "Segoe UI", sans-serif; color: var(--ok); }
 .pd-color { margin: 18px 0 0; font-size: .92rem; color: var(--muted); }
 .pd-color b { color: var(--ink); font-weight: 600; }
