@@ -1,4 +1,4 @@
-"""Convert the 1C stock report workbook to the PEAK snapshot format."""
+"""Convert the 1C stock report workbook (.xlsx or .xls) to the PEAK snapshot format."""
 import argparse
 from datetime import datetime
 import json
@@ -30,6 +30,11 @@ def quantity(value, line):
 
 
 def convert(path):
+    if Path(path).suffix.lower() == ".xls":
+        # Старый формат Excel, как его сохраняет 1С («Лист Excel 97»).
+        import xlrd
+        sheet = xlrd.open_workbook(str(path)).sheet_by_index(0)
+        return convert_rows(enumerate((sheet.row_values(r) for r in range(sheet.nrows)), 1))
     workbook = load_workbook(path, read_only=True, data_only=True)
     try:
         sheet = workbook.active

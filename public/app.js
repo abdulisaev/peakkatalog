@@ -123,12 +123,12 @@ function photoSrc(kind, id) {
 }
 function photoMarkup(id, kind, label, eager = false) {
   const src = photoSrc(kind, id);
-  if (!src) return `<span class="no-photo">${icons.peak}Нет фото</span>`;
+  if (!src) return `<span class="no-photo">${icons.peak}<span>Фото пока нет</span></span>`;
   // Плитки на телефонах и экранах с масштабом 125–200% получают фото 580 px вместо превью 250 px.
   const big = kind === 'thumb' ? photoSrc('detail', id) : null;
   const srcset = big && big !== src ? ` srcset="${safe(src)} 250w, ${safe(big)} 580w" sizes="(max-width: 760px) 48vw, 300px"` : '';
   const side = kind === 'thumb' ? 250 : 580;
-  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async">`;
+  return `<img src="${safe(src)}"${srcset} width="${side}" height="${side}" alt="${safe(label)}" ${eager ? 'fetchpriority="high"' : 'loading="lazy"'} decoding="async" onload="this.classList.add('ready')" onerror="this.classList.add('ready')">`;
 }
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch {
@@ -1181,7 +1181,13 @@ function renderSync() {
   const text = pill.querySelector('span');
   pill.hidden = !state.user;
   pill.className = 'sync';
-  if (state.demo) { pill.classList.add('demo'); text.textContent = 'Демо-данные'; pill.title = 'Остатки из примера «САЙТ.xlsx». Заявки сохраняются только в этом браузере.'; return; }
+  if (state.demo) {
+    const at = window.PEAK_DEMO_DATA?.stock?.updatedAt;
+    pill.classList.add('demo');
+    text.textContent = at ? 'Остатки на ' + clock.format(new Date(at)) : 'Демо-данные';
+    pill.title = (at ? `Остатки из отчёта 1С на ${clock.format(new Date(at))} МСК. ` : 'Остатки из примера. ') + 'Заявки в этой версии сохраняются только в этом браузере.';
+    return;
+  }
   if (!state.updated) { pill.classList.add('bad'); text.textContent = 'Нет выгрузки'; pill.title = 'Остатки из 1С ещё не загружены'; return; }
   const minutes = Math.round((Date.now() - Date.parse(state.updated)) / 60_000);
   pill.classList.add(minutes > STALE_MINUTES ? 'bad' : minutes > 35 ? 'warn' : 'ok');
