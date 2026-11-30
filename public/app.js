@@ -158,7 +158,7 @@ function ask(text, yes = 'Да') {
   $('confirm-text').textContent = text;
   $('confirm-yes').textContent = yes;
   confirmDialog.returnValue = '';
-  confirmDialog.showModal();
+  showDialog(confirmDialog);
   return new Promise(resolve => confirmDialog.addEventListener('close', () => resolve(confirmDialog.returnValue === 'yes'), { once: true }));
 }
 
@@ -331,7 +331,7 @@ let draftFilters = null;
 function openFilters() {
   draftFilters = structuredClone(state.f);
   renderFilterSheet();
-  filterDialog.showModal();
+  showDialog(filterDialog);
 }
 function renderFilterSheet() {
   const f = draftFilters;
@@ -488,104 +488,128 @@ $('grid').addEventListener('click', event => {
 });
 
 // ---------- Карточка товара ----------
+// Карточка устроена как пейджер: текущая «страница» товара и, во время листания, соседняя страница рядом.
+// Соседняя страница отрисовывается заранее и едет вместе с пальцем — во время анимации ничего не перерисовывается.
 let closingFromHistory = false;
-function openProduct(article, colorIndex = null, { enter = 0, instant = false } = {}) {
-  const p = state.byArticle.get(article);
-  if (!p) return;
-  const same = state.current?.article === article;
-  if (!same) state.draft = new Map();
-  const preferred = () => {
-    if (state.hit) { const i = p.colors.findIndex(c => c.lines.some(l => l.sku === state.hit)); if (i >= 0) return i; }
-    const size = state.f.size;
-    const i = p.colors.findIndex(c => c.wh > 0 && (!size.length || c.lines.some(l => size.includes(l.size) && l.wh > 0)));
-    return Math.max(0, i);
-  };
-  const ci = colorIndex ?? (same ? state.current.color : preferred());
-  state.current = { article, color: ci };
+const currentPage = () => productDialog.querySelector('.pd-scroll.current');
+function pickColor(p) {
+  if (state.hit) { const i = p.colors.findIndex(c => c.lines.some(l => l.sku === state.hit)); if (i >= 0) return i; }
+  const size = state.f.size;
+  const i = p.colors.findIndex(c => c.wh > 0 && (!size.length || c.lines.some(l => size.includes(l.size) && l.wh > 0)));
+  return Math.max(0, i);
+}
+function photoBlock(p, ci, ready) {
   const c = p.colors[ci];
   const photo = c?.photo ?? p.photo;
   const position = state.filtered.findIndex(x => x.a === p.a);
+  const nav = d => `<button type="button" class="pd-nav ${d < 0 ? 'prev' : 'next'}" data-nav="${d}" aria-label="${d < 0 ? 'Предыдущий' : 'Следующий'} товар" ${d < 0 ? (position <= 0 ? 'disabled' : '') : (position < 0 || position >= state.filtered.length - 1 ? 'disabled' : '')}>${d < 0 ? icons.prev : icons.next}</button>`;
+  return `${photoMarkup(photo, 'detail', p.n, true, ready)}
+    ${photoSrc('detail', photo) ? '<button type="button" class="pd-zoom" data-zoom aria-label="Открыть фото на весь экран"></button>' : ''}
+    ${nav(-1)}${nav(1)}
+    ${position >= 0 ? `<span class="pd-pos">${position + 1} / ${fmt.format(state.filtered.length)}</span>` : ''}`;
+}
+function swatchesBlock(p, ci) {
+  return p.colors.map((x, i) => {
+    const src = photoSrc('thumb', x.photo);
+    return `<button type="button" class="swatch ${x.wh > 0 ? '' : 'off'}" data-color="${i}" aria-pressed="${i === ci}" aria-label="${safe(x.color || 'Без цвета')}, на Лиственной ${x.wh} шт.">${src ? `<img src="${safe(src)}" alt="" loading="lazy" draggable="false">` : `<span class="dot">${safe((x.color || '?').slice(0, 2))}</span>`}</button>`;
+  }).join('');
+}
+function infoBlock(p, ci, draft) {
+  const c = p.colors[ci];
   const storeView = canOrder();
   const ordering = storeView && stockFresh();
   const showNet = Boolean(state.stocks.network);
   const lines = (c?.lines ?? []).filter(l => !hasStock() || l.wh > 0 || l.store > 0);
+  const stat = (label, value) => value == null ? '' : `<span><small>${label}</small><b class="${value > 0 ? '' : 'zero'}">${qty(value)}</b></span>`;
   const rows = lines.map(l => {
     const has = inCart(l.sku);
     const max = Math.max(0, (l.wh ?? 0) - has);
-    const draft = Math.min(state.draft.get(l.sku) ?? 0, max);
+    const n = Math.min(draft.get(l.sku) ?? 0, max);
     const need = storeView && l.store <= 0 && l.wh > 0;
     const row = c.lines.indexOf(l);
-    const stat = (label, value) => value == null ? '' : `<span><small>${label}</small><b class="${value > 0 ? '' : 'zero'}">${qty(value)}</b></span>`;
     return `<li class="size-row ${need ? 'need' : ''} ${l.sku === state.hit ? 'hit' : ''} ${!(l.wh > 0) ? 'off' : ''}">
       <span class="size-name">${safe(sizeName(l.size))}${need ? '<i class="need-dot" title="Нет в вашем магазине"></i>' : ''}</span>
       <span class="size-stats">${storeView ? stat('У вас', l.store) : ''}${stat('Лиственная', l.wh)}${showNet ? `<span title="${safe(netTitle(l))}"><small>Сеть</small><b class="${l.netQty > 0 ? '' : 'zero'}">${qty(l.netQty)}</b></span>` : ''}</span>
       <span class="size-order">${has ? `<span class="incart">в корзине ${has}</span>` : ''}${ordering && max > 0
-        ? `<span class="stepper ${draft ? 'on' : ''}"><button type="button" data-step="-1" data-row="${row}" aria-label="Меньше, размер ${safe(sizeName(l.size))}" ${draft ? '' : 'disabled'}>−</button><input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="${max}" value="${draft}" data-row="${row}" aria-label="Количество, размер ${safe(sizeName(l.size))}"><button type="button" data-step="1" data-row="${row}" aria-label="Больше, размер ${safe(sizeName(l.size))}" ${draft >= max ? 'disabled' : ''}>+</button></span>`
+        ? `<span class="stepper ${n ? 'on' : ''}"><button type="button" data-step="-1" data-row="${row}" aria-label="Меньше, размер ${safe(sizeName(l.size))}" ${n ? '' : 'disabled'}>−</button><input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="${max}" value="${n}" data-row="${row}" aria-label="Количество, размер ${safe(sizeName(l.size))}"><button type="button" data-step="1" data-row="${row}" aria-label="Больше, размер ${safe(sizeName(l.size))}" ${n >= max ? 'disabled' : ''}>+</button></span>`
         : ordering ? '<span class="none">нет на складе</span>' : ''}</span>
     </li>`;
   }).join('');
-  const needCount = storeView ? lines.filter(l => l.store <= 0 && l.wh > 0 && inCart(l.sku) < l.wh).length : 0;
-  const swatches = p.colors.length > 1 ? p.colors.map((x, i) => {
-    const src = photoSrc('thumb', x.photo);
-    return `<button type="button" class="swatch ${x.wh > 0 ? '' : 'off'}" data-color="${i}" aria-pressed="${i === ci}" aria-label="${safe(x.color || 'Без цвета')}, на Лиственной ${x.wh} шт.">${src ? `<img src="${safe(src)}" alt="" loading="lazy">` : `<span class="dot">${safe((x.color || '?').slice(0, 2))}</span>`}</button>`;
-  }).join('') : '';
-  const nav = d => `<button type="button" class="pd-nav ${d < 0 ? 'prev' : 'next'}" data-nav="${d}" aria-label="${d < 0 ? 'Предыдущий' : 'Следующий'} товар" ${d < 0 ? (position <= 0 ? 'disabled' : '') : (position < 0 || position >= state.filtered.length - 1 ? 'disabled' : '')}>${d < 0 ? icons.prev : icons.next}</button>`;
-  const scrollBefore = same && productDialog.open ? productDialog.querySelector('.pd-scroll')?.scrollTop ?? 0 : 0;
-  productDialog.innerHTML = `
-    <div class="pd-float">
-      <button type="button" class="round" data-share aria-label="Скопировать ссылку на товар" title="Ссылка на товар">${icons.link}</button>
-      <button type="button" class="round" data-close aria-label="Закрыть">${icons.close}</button>
-    </div>
-    <div class="pd-scroll">
-      <div class="pd">
-        <div class="pd-media">
-          <div class="pd-photo">
-            ${photoMarkup(photo, 'detail', p.n, true, instant || (same && productDialog.open))}
-            ${photoSrc('detail', photo) ? '<button type="button" class="pd-zoom" data-zoom aria-label="Открыть фото на весь экран"></button>' : ''}
-            ${nav(-1)}${nav(1)}
-            ${position >= 0 ? `<span class="pd-pos">${position + 1} / ${fmt.format(state.filtered.length)}</span>` : ''}
-          </div>
-          ${swatches ? `<div class="pd-colors" role="group" aria-label="Цвет">${swatches}</div>` : ''}
-        </div>
-        <div class="pd-info">
-          <p class="pd-eyebrow">${[p.s, ...p.c.split(' · ')].filter(Boolean).map(safe).join(' · ')}</p>
-          <h2 id="product-title" tabindex="-1">${safe(p.n)}</h2>
-          <button type="button" class="pd-code" data-copy="${safe(p.a)}" aria-label="Скопировать артикул ${safe(p.a)}">${safe(p.a)}${icons.copy}<span class="copy-status" role="status"></span></button>
-          <p class="pd-color">Цвет <b>${safe(c?.color || '—')}</b>${c?.photo == null && p.photo != null ? ' · фото модели' : ''}</p>
-          ${rows ? `<div class="pd-sizes-head"><h3>Размеры</h3>${storeView ? '<span><i class="need-dot"></i>нет у вас</span>' : ''}</div><ul class="size-list">${rows}</ul>`
-            : '<p class="detail-note">Этого цвета сейчас нет на Лиственной.</p>'}
-          ${storeView && !stockFresh() ? '<p class="inline-msg bad">Остатки устарели — заказ откроется после следующей выгрузки из 1С.</p>' : ''}
-          <p class="inline-msg" role="status"></p>
-          ${networkBlock(c)}
-        </div>
-      </div>
-    </div>
-    ${ordering && rows ? `<div class="pd-bar">
-      ${needCount ? `<button type="button" class="secondary" data-fill>Всё недостающее · ${needCount}</button>` : ''}
-      <button type="button" class="primary" data-add disabled>Выберите количество</button>
-    </div>` : ''}`;
+  return `<p class="pd-eyebrow">${[p.s, ...p.c.split(' · ')].filter(Boolean).map(safe).join(' · ')}</p>
+    <h2 class="pd-title" tabindex="-1">${safe(p.n)}</h2>
+    <button type="button" class="pd-code" data-copy="${safe(p.a)}" aria-label="Скопировать артикул ${safe(p.a)}">${safe(p.a)}${icons.copy}<span class="copy-status" role="status"></span></button>
+    <p class="pd-color">Цвет <b>${safe(c?.color || '—')}</b>${c?.photo == null && p.photo != null ? ' · фото модели' : ''}</p>
+    ${rows ? `<div class="pd-sizes-head"><h3>Размеры</h3>${storeView ? '<span><i class="need-dot"></i>нет у вас</span>' : ''}</div><ul class="size-list">${rows}</ul>`
+      : '<p class="detail-note">Этого цвета сейчас нет на Лиственной.</p>'}
+    ${storeView && !stockFresh() ? '<p class="inline-msg bad">Остатки устарели — заказ откроется после следующей выгрузки из 1С.</p>' : ''}
+    <p class="inline-msg" role="status"></p>
+    ${networkBlock(c)}`;
+}
+function pageHTML(p, ci, { ready = false, draft = new Map() } = {}) {
+  const colors = p.colors.length > 1 ? `<div class="pd-colors" role="group" aria-label="Цвет">${swatchesBlock(p, ci)}</div>` : '';
+  return `<div class="pd"><div class="pd-media"><div class="pd-photo">${photoBlock(p, ci, ready)}</div>${colors}</div>
+    <div class="pd-info">${infoBlock(p, ci, draft)}</div></div>`;
+}
+function barHTML(p, ci) {
+  const c = p.colors[ci];
+  if (!canOrder() || !stockFresh() || !c) return '';
+  const lines = c.lines.filter(l => !hasStock() || l.wh > 0 || l.store > 0);
+  if (!lines.length) return '';
+  const needCount = lines.filter(l => l.store <= 0 && l.wh > 0 && inCart(l.sku) < l.wh).length;
+  return `${needCount ? `<button type="button" class="secondary" data-fill>Всё недостающее · ${needCount}</button>` : ''}
+    <button type="button" class="primary" data-add disabled>Выберите количество</button>`;
+}
+function renderBar() {
+  const { p, c } = currentLines();
+  const bar = productDialog.querySelector('.pd-bar');
+  bar.innerHTML = barHTML(p, p.colors.indexOf(c));
+  bar.hidden = !bar.innerHTML.trim();
   updateDraftButton();
+}
+function markCurrentTitle() {
+  for (const h of productDialog.querySelectorAll('#product-title')) h.removeAttribute('id');
+  currentPage()?.querySelector('.pd-title')?.setAttribute('id', 'product-title');
+}
+// Открыть товар. Если карточка уже открыта — обновить текущую страницу (цвет, корзина) без мигания фото.
+function openProduct(article, colorIndex = null, { animate = true } = {}) {
+  const p = state.byArticle.get(article);
+  if (!p) return;
+  const same = productDialog.open && state.current?.article === article;
+  if (!same) state.draft = new Map();
+  const ci = colorIndex ?? (same ? state.current.color : pickColor(p));
+  const colorChanged = same && ci !== state.current.color;
+  state.current = { article, color: ci };
+  clearPeek();
   if (!productDialog.open) {
+    productDialog.innerHTML = `
+      <div class="pd-float">
+        <button type="button" class="round" data-share aria-label="Скопировать ссылку на товар" title="Ссылка на товар">${icons.link}</button>
+        <button type="button" class="round" data-close aria-label="Закрыть">${icons.close}</button>
+      </div>
+      <div class="pd-viewport"><div class="pd-scroll current">${pageHTML(p, ci, { ready: true, draft: state.draft })}</div></div>
+      <div class="pd-bar"></div>`;
     state.pageScroll = window.scrollY;
-    productDialog.showModal();
+    if (animate) showDialog(productDialog); else productDialog.showModal();
     try { history.pushState({ modal: 'product' }, ''); } catch { /* без истории */ }
+  } else if (same) {
+    const page = currentPage();
+    if (colorChanged) {
+      page.querySelector('.pd-photo').innerHTML = photoBlock(p, ci, false);
+      page.querySelector('.pd-colors')?.replaceChildren(...new DOMParser().parseFromString(swatchesBlock(p, ci), 'text/html').body.children);
+    }
+    page.querySelector('.pd-info').innerHTML = infoBlock(p, ci, state.draft);
+  } else {
+    const page = currentPage();
+    page.innerHTML = pageHTML(p, ci, { ready: false, draft: state.draft });
+    page.scrollTop = 0;
   }
-  const scroller = productDialog.querySelector('.pd-scroll');
-  scroller.scrollTop = scrollBefore;
-  if (enter) {
-    scroller.style.transition = 'none';
-    scroller.style.transform = `translate3d(${enter * scroller.clientWidth * 0.55}px, 0, 0)`;
-    scroller.style.opacity = '0';
-    void scroller.offsetWidth;
-    scroller.style.transition = `transform ${MOTION.enter}ms ${MOTION.ease}, opacity ${MOTION.enter * 0.7}ms ease-out`;
-    scroller.style.transform = '';
-    scroller.style.opacity = '';
-    setTimeout(() => { scroller.style.transition = ''; }, MOTION.enter);
-  }
-  preloadNeighbors(position);
+  markCurrentTitle();
+  renderBar();
   writeHash();
   if (!same) $('product-title').focus({ preventScroll: true });
-  productDialog.querySelector('.size-row.hit')?.scrollIntoView({ block: 'center' });
+  const hit = currentPage().querySelector('.size-row.hit');
+  if (hit && !same) requestAnimationFrame(() => hit.scrollIntoView({ block: 'center' }));
+  preloadNeighbors(state.filtered.findIndex(x => x.a === p.a));
 }
 // ---------- Остатки других магазинов ----------
 function netTitle(l) {
@@ -618,7 +642,7 @@ function askText(p, c, i) {
 }
 function draftTotal() { return [...state.draft.values()].reduce((t, n) => t + n, 0); }
 function updateDraftButton() {
-  const button = productDialog.querySelector('[data-add]');
+  const button = productDialog.querySelector('.pd-bar [data-add]');
   if (!button) return;
   const n = draftTotal();
   button.disabled = !n;
@@ -634,7 +658,7 @@ function setDraft(row, value) {
   const max = Math.max(0, l.wh - inCart(l.sku));
   const n = Math.max(0, Math.min(max, Number.isFinite(value) ? Math.trunc(value) : 0));
   if (n) state.draft.set(l.sku, n); else state.draft.delete(l.sku);
-  const input = productDialog.querySelector(`input[data-row="${row}"]`);
+  const input = currentPage().querySelector(`input[data-row="${row}"]`);
   if (input) {
     if (Number(input.value) !== n && !reducedMotion()) input.animate([{ transform: 'scale(1.35)' }, { transform: 'scale(1)' }], { duration: 240, easing: 'cubic-bezier(.22, 1, .36, 1)' });
     input.value = n;
@@ -645,52 +669,142 @@ function setDraft(row, value) {
   }
   updateDraftButton();
 }
-// ---------- Движение карточки: единые кривые и длительности ----------
-const MOTION = { ease: 'cubic-bezier(.22, 1, .36, 1)', sheet: 'cubic-bezier(.32, .72, 0, 1)', spring: 'cubic-bezier(.2, .9, .25, 1.12)', leave: 220, enter: 380, close: 320, back: 420 };
+
+// ---------- Движение: кривые и длительности ----------
+const MOTION = { ease: 'cubic-bezier(.22, 1, .36, 1)', page: 'cubic-bezier(.25, .8, .25, 1)', sheet: 'cubic-bezier(.32, .72, 0, 1)', spring: 'cubic-bezier(.2, .9, .25, 1.1)', close: 320, back: 380, hero: 420 };
 const isPhone = () => matchMedia('(max-width: 760px)').matches;
-// Заранее загружаем фото соседних товаров, чтобы при свайпе они появлялись без мигания.
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Фото соседних товаров загружаем и декодируем заранее, чтобы при листании они были готовы.
+const preloaded = new Set();
 function preloadNeighbors(position) {
-  for (const i of [position - 1, position + 1]) {
+  for (const i of [position - 1, position + 1, position + 2]) {
     const p = state.filtered[i];
-    const src = p && photoSrc('detail', p.colors.find(c => c.wh > 0)?.photo ?? p.photo);
-    if (src && !src.startsWith('data:')) { const img = new Image(); img.decoding = 'async'; img.src = src; }
+    const src = p && photoSrc('detail', p.colors[pickColor(p)]?.photo ?? p.photo);
+    if (!src || preloaded.has(src)) continue;
+    preloaded.add(src);
+    const img = new Image(); img.decoding = 'async'; img.src = src; img.decode?.().catch(() => {});
   }
 }
-// Переход к соседнему товару: текущая карточка уезжает в сторону свайпа, новая въезжает с другой стороны.
-function goTo(direction, { velocity = 0 } = {}) {
-  const i = state.filtered.findIndex(x => x.a === state.current?.article) + direction;
-  const next = state.filtered[i];
-  const scroller = productDialog.querySelector('.pd-scroll');
-  if (!next) { springBack(scroller); return false; }
-  const duration = Math.round(Math.max(150, MOTION.leave - Math.abs(velocity) * 60));
-  scroller.style.transition = `transform ${duration}ms cubic-bezier(.4, 0, 1, 1), opacity ${duration}ms ease-in`;
-  scroller.style.transform = `translate3d(${-direction * scroller.clientWidth * 0.6}px, 0, 0)`;
-  scroller.style.opacity = '0';
-  setTimeout(() => openProduct(next.a, null, { enter: direction }), duration);
+function springBack(el) {
+  if (reducedMotion()) { el.style.transform = ''; return; }
+  const from = getComputedStyle(el).transform;
+  el.style.transform = '';
+  el.animate([{ transform: from === 'none' ? 'none' : from }, { transform: 'none' }], { duration: MOTION.back, easing: MOTION.spring });
+}
+
+// ---------- Пейджер: листание товаров ----------
+const pager = { peek: null, dir: 0, article: null, busy: false, queue: 0 };
+function clearPeek() {
+  pager.queue = 0;
+  pager.peek?.remove();
+  Object.assign(pager, { peek: null, dir: 0, article: null });
+  const cur = currentPage();
+  if (cur) cur.style.transform = '';
+}
+function neighbor(dir) {
+  const i = state.filtered.findIndex(x => x.a === state.current?.article);
+  return i < 0 ? null : state.filtered[i + dir] ?? null;
+}
+// Соседняя страница справа (dir = 1) или слева (dir = -1), отрисованная заранее.
+function ensurePeek(dir) {
+  if (pager.peek && pager.dir === dir) return pager.peek;
+  pager.peek?.remove();
+  pager.peek = null;
+  const next = neighbor(dir);
+  if (!next) { pager.dir = 0; return null; }
+  const page = document.createElement('div');
+  page.className = 'pd-scroll peek';
+  page.setAttribute('aria-hidden', 'true');
+  page.innerHTML = pageHTML(next, pickColor(next), { ready: true });
+  page.style.transform = `translate3d(${dir * 100}%, 0, 0)`;
+  productDialog.querySelector('.pd-viewport').append(page);
+  Object.assign(pager, { peek: page, dir, article: next.a });
+  return page;
+}
+function setPager(dx) {
+  const cur = currentPage();
+  const w = cur.clientWidth;
+  cur.style.transform = `translate3d(${dx}px, 0, 0)`;
+  if (pager.peek) pager.peek.style.transform = `translate3d(${pager.dir * w + dx}px, 0, 0)`;
+}
+// Довести листание до конца (commit) или вернуть страницу на место.
+async function settlePager(dx, commit, velocity = 0) {
+  const cur = currentPage();
+  const peek = pager.peek;
+  const w = cur.clientWidth;
+  if (commit && !peek) commit = false;
+  const target = commit ? -pager.dir * w : 0;
+  const remaining = Math.abs(target - dx);
+  let duration = Math.round(Math.min(420, Math.max(200, 420 * remaining / w)));
+  if (Math.abs(velocity) > 0.3) duration = Math.round(Math.max(170, Math.min(duration, remaining / Math.abs(velocity) * 1.6)));
+  if (pager.queue) duration = Math.min(duration, 190);
+  if (reducedMotion()) duration = 1;
+  pager.busy = true;
+  const easing = commit ? MOTION.page : MOTION.spring;
+  const anims = [cur.animate([{ transform: `translate3d(${dx}px, 0, 0)` }, { transform: `translate3d(${target}px, 0, 0)` }], { duration, easing, fill: 'forwards' })];
+  if (peek) anims.push(peek.animate([{ transform: `translate3d(${pager.dir * w + dx}px, 0, 0)` }, { transform: `translate3d(${pager.dir * w + target}px, 0, 0)` }], { duration, easing, fill: 'forwards' }));
+  await Promise.all(anims.map(a => a.finished.catch(() => {})));
+  if (commit) promotePeek();
+  else { clearPeek(); }
+  for (const a of anims) a.cancel();
+  pager.busy = false;
+  // Быстрые повторные нажатия стрелок не теряются: выполняем их по очереди.
+  if (pager.queue) { const dir = Math.sign(pager.queue); pager.queue -= dir; slideTo(dir, { fast: true }); }
+}
+function promotePeek() {
+  const old = currentPage();
+  const page = pager.peek;
+  const article = pager.article;
+  old.remove();
+  page.classList.replace('peek', 'current');
+  page.removeAttribute('aria-hidden');
+  page.style.transform = '';
+  Object.assign(pager, { peek: null, dir: 0, article: null });
+  const p = state.byArticle.get(article);
+  state.hit = null;
+  state.draft = new Map();
+  state.current = { article, color: pickColor(p) };
+  markCurrentTitle();
+  renderBar();
+  writeHash();
+  $('product-title').focus({ preventScroll: true });
+  preloadNeighbors(state.filtered.findIndex(x => x.a === article));
+}
+// Стрелки и клавиши: та же анимация, что и при свайпе.
+function slideTo(dir, { fast = false } = {}) {
+  if (pager.busy) { pager.queue = Math.max(-5, Math.min(5, pager.queue + dir)); return true; }
+  if (!ensurePeek(dir)) {
+    const cur = currentPage();
+    if (!reducedMotion()) cur.animate([{ transform: 'none' }, { transform: `translate3d(${-dir * 24}px, 0, 0)` }, { transform: 'none' }], { duration: 320, easing: MOTION.ease });
+    return false;
+  }
+  void settlePager(0, true, fast ? dir * -6 : 0);
   return true;
 }
-function springBack(el, transform = '') {
-  el.style.transition = `transform ${MOTION.back}ms ${MOTION.spring}, opacity ${MOTION.back}ms ease`;
-  el.style.transform = transform;
-  el.style.opacity = '';
-  setTimeout(() => { el.style.transition = ''; }, MOTION.back);
-}
-// Закрытие: шторка уезжает вниз с текущей позиции (с учётом скорости свайпа), фон плавно светлеет.
+
+// ---------- Закрытие карточки ----------
+// Кнопкой, Esc или «назад» — фото возвращается в свою плитку; свайпом вниз на телефоне — шторка уезжает вниз.
 function closeProduct({ velocity = 0, gesture = false } = {}) {
-  if (!productDialog.open || productDialog.classList.contains('closing')) return;
-  if (!gesture && morphBack()) return;
+  if (!productDialog.open || productDialog.classList.contains('closing') || productDialog.classList.contains('hero')) return;
+  if (pager.busy) return;
+  clearPeek();
+  if (!gesture && heroClose()) return;
+  if (reducedMotion()) return productDialog.close();
   const phone = isPhone();
   const duration = Math.round(phone ? Math.max(200, MOTION.close - velocity * 90) : 220);
   productDialog.style.setProperty('--close', duration + 'ms');
   productDialog.classList.add('closing');
-  productDialog.style.transition = `transform ${duration}ms ${phone ? MOTION.sheet : 'cubic-bezier(.4, 0, 1, 1)'}, opacity ${duration}ms ease`;
-  productDialog.style.transform = phone ? 'translate3d(0, 100%, 0)' : 'translate3d(0, 10px, 0) scale(.97)';
-  if (!phone) productDialog.style.opacity = '0';
-  setTimeout(() => {
+  const from = getComputedStyle(productDialog).transform;
+  const anim = productDialog.animate(phone
+    ? [{ transform: from === 'none' ? 'none' : from }, { transform: 'translate3d(0, 100%, 0)' }]
+    : [{ transform: 'none', opacity: 1 }, { transform: 'translate3d(0, 10px, 0) scale(.97)', opacity: 0 }],
+  { duration, easing: phone ? MOTION.sheet : 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+  anim.finished.catch(() => {}).then(() => {
     productDialog.close();
     productDialog.classList.remove('closing');
-    productDialog.style.transition = productDialog.style.transform = productDialog.style.opacity = '';
-  }, duration);
+    productDialog.style.transform = '';
+    anim.cancel();
+  });
 }
 productDialog.addEventListener('click', async event => {
   if (event.target === productDialog) {
@@ -699,19 +813,19 @@ productDialog.addEventListener('click', async event => {
     return;
   }
   const b = event.target.closest('button');
-  if (!b) return;
-  const message = productDialog.querySelector('.inline-msg[role=status]:not(.bad)');
+  if (!b || b.closest('.pd-scroll.peek')) return;
+  const message = currentPage().querySelector('.inline-msg[role=status]:not(.bad)');
   if (b.hasAttribute('data-close')) closeProduct();
-  else if (b.dataset.nav) goTo(Number(b.dataset.nav));
+  else if (b.dataset.nav) slideTo(Number(b.dataset.nav));
   else if (b.dataset.color) openProduct(state.current.article, Number(b.dataset.color));
   else if (b.dataset.step) {
     const row = Number(b.dataset.row);
-    const input = productDialog.querySelector(`input[data-row="${row}"]`);
+    const input = currentPage().querySelector(`input[data-row="${row}"]`);
     setDraft(row, (input.valueAsNumber || 0) + Number(b.dataset.step));
     navigator.vibrate?.(8);
   } else if (b.hasAttribute('data-fill')) {
     const { c } = currentLines();
-    c.lines.forEach((l, i) => { if (l.store <= 0 && l.wh > 0 && inCart(l.sku) < l.wh && !state.draft.get(l.sku)) setDraft(i, 1); });
+    c.lines.forEach((l, i) => { if (l.store <= 0 && l.wh > 0 && inCart(l.sku) < l.wh && !state.draft.get(l.sku) && currentPage().querySelector(`input[data-row="${i}"]`)) setDraft(i, 1); });
   } else if (b.hasAttribute('data-add')) {
     const { p } = currentLines();
     const lines = [];
@@ -726,12 +840,12 @@ productDialog.addEventListener('click', async event => {
     renderBulk();
   } else if (b.dataset.copy) {
     const ok = await copyText(b.dataset.copy);
-    productDialog.querySelector('.copy-status').textContent = ok ? 'скопирован' : '';
+    currentPage().querySelector('.copy-status').textContent = ok ? 'скопирован' : '';
   } else if (b.hasAttribute('data-share')) {
     const ok = await copyText(location.href);
     notify(ok ? 'Ссылка на товар скопирована' : 'Не удалось скопировать ссылку');
   } else if (b.hasAttribute('data-zoom')) {
-    const img = productDialog.querySelector('.pd-photo img');
+    const img = currentPage().querySelector('.pd-photo img');
     showPhoto(img.currentSrc || img.src, state.byArticle.get(state.current.article).n);
   } else if (b.dataset.ask) {
     const { p, c } = currentLines();
@@ -742,13 +856,14 @@ productDialog.addEventListener('click', async event => {
     const ok = await copyText(text);
     notify(ok ? 'Сообщение скопировано — вставьте его в чат магазина' : 'Не удалось скопировать');
   }
+  if (message && false) message.textContent = '';
 });
 productDialog.addEventListener('change', event => {
-  const input = event.target.closest('input[data-row]');
+  const input = event.target.closest('.pd-scroll.current input[data-row]');
   if (input) setDraft(Number(input.dataset.row), input.valueAsNumber);
 });
 productDialog.addEventListener('input', event => {
-  const input = event.target.closest('input[data-row]');
+  const input = event.target.closest('.pd-scroll.current input[data-row]');
   if (input && Number.isFinite(input.valueAsNumber)) {
     const { c } = currentLines();
     const l = c.lines[Number(input.dataset.row)];
@@ -760,40 +875,40 @@ productDialog.addEventListener('input', event => {
 });
 productDialog.addEventListener('focusin', event => { if (event.target.matches('input[data-row]')) event.target.select(); });
 productDialog.addEventListener('keydown', event => {
-  // Esc перехватываем сами, чтобы окно закрывалось с анимацией, а не мгновенно.
   if (event.key === 'Escape') { event.preventDefault(); closeProduct(); return; }
   if (event.target.matches('input')) { if (event.key === 'Enter') event.target.blur(); return; }
-  if (event.key === 'ArrowLeft') goTo(-1);
-  if (event.key === 'ArrowRight') goTo(1);
+  if (event.key === 'ArrowLeft') { event.preventDefault(); slideTo(-1); }
+  if (event.key === 'ArrowRight') { event.preventDefault(); slideTo(1); }
 });
 productDialog.addEventListener('cancel', event => { event.preventDefault(); closeProduct(); });
 productDialog.addEventListener('close', () => {
+  clearPeek();
   state.current = null;
   state.hit = null;
   state.draft = new Map();
   writeHash();
   if (!closingFromHistory && history.state?.modal === 'product') { try { history.back(); } catch { /* ignore */ } }
   closingFromHistory = false;
-  // Возвращаем страницу туда, где был товар (браузер при «назад» может прыгнуть наверх).
   const y = state.pageScroll ?? window.scrollY;
-  requestAnimationFrame(() => window.scrollTo(0, y));
-  setTimeout(() => { if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); }, 80);
+  if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y);
+  setTimeout(() => { if (Math.abs(window.scrollY - y) > 2) window.scrollTo(0, y); }, 60);
   updateCartFab();
 });
 window.addEventListener('popstate', () => {
   if (productDialog.open) { closingFromHistory = true; closeProduct(); }
 });
-// Свайпы: влево/вправо — соседний товар (карточка идёт за пальцем 1:1, у края списка — «резинка»),
-// вниз — закрыть (от верха содержимого или за полоску-ручку). Решение принимается по расстоянию и скорости.
+// Жесты: влево/вправо — листание (страница идёт за пальцем 1:1, соседняя въезжает рядом, у края — «резинка»);
+// вниз на телефоне — закрыть шторку. Решение принимается по расстоянию и скорости.
 {
   let t = null;
   const rubber = (d, limit) => limit * (1 - 1 / (Math.abs(d) / limit + 1)) * Math.sign(d);
   productDialog.addEventListener('touchstart', e => {
-    if (e.touches.length !== 1 || productDialog.classList.contains('closing') || e.target.closest('input,.stepper,.pd-colors,.table-wrap')) { t = null; return; }
-    const scroller = productDialog.querySelector('.pd-scroll');
+    if (e.touches.length !== 1 || pager.busy || productDialog.classList.contains('closing') || productDialog.classList.contains('hero')
+      || e.target.closest('input,.stepper,.pd-colors,.table-wrap')) { t = null; return; }
+    const cur = currentPage();
     const y = e.touches[0].clientY;
     const handle = y - productDialog.getBoundingClientRect().top < 44;
-    t = { x: e.touches[0].clientX, y, axis: null, dx: 0, dy: 0, top: scroller.scrollTop <= 0 || handle, scroller, samples: [] };
+    t = { x: e.touches[0].clientX, y, axis: null, dx: 0, dy: 0, top: cur.scrollTop <= 0 || handle, samples: [] };
   }, { passive: true });
   productDialog.addEventListener('touchmove', e => {
     if (!t) return;
@@ -801,33 +916,33 @@ window.addEventListener('popstate', () => {
     t.dx = e.touches[0].clientX - t.x; t.dy = e.touches[0].clientY - t.y;
     t.samples.push([now, t.dx, t.dy]);
     while (t.samples.length > 2 && now - t.samples[0][0] > 100) t.samples.shift();
-    if (!t.axis && Math.hypot(t.dx, t.dy) > 8) t.axis = Math.abs(t.dx) > Math.abs(t.dy) * 1.15 ? 'x' : t.dy > 0 && t.top && isPhone() ? 'y' : 'scroll';
+    if (!t.axis && Math.hypot(t.dx, t.dy) > 8) {
+      t.axis = Math.abs(t.dx) > Math.abs(t.dy) * 1.15 ? 'x' : t.dy > 0 && t.top && isPhone() ? 'y' : 'scroll';
+      if (t.axis === 'x') productDialog.querySelector('.pd-viewport').classList.add('dragging');
+    }
     if (t.axis === 'x') {
       e.preventDefault();
-      const i = state.filtered.findIndex(x => x.a === state.current?.article);
-      const edge = !state.filtered[i + (t.dx < 0 ? 1 : -1)];
-      const dx = edge ? rubber(t.dx, 90) : t.dx;
-      t.scroller.style.transition = 'none';
-      t.scroller.style.transform = `translate3d(${dx}px, 0, 0)`;
-      t.scroller.style.opacity = String(1 - Math.min(0.35, Math.abs(dx) / t.scroller.clientWidth * 0.5));
+      const dir = t.dx < 0 ? 1 : -1;
+      const peek = ensurePeek(dir);
+      setPager(peek ? t.dx : rubber(t.dx, 80));
     } else if (t.axis === 'y') {
       e.preventDefault();
-      const dy = t.dy > 0 ? t.dy : rubber(t.dy, 40);
-      productDialog.style.transition = 'none';
-      productDialog.style.transform = `translate3d(0, ${dy}px, 0)`;
+      productDialog.style.transform = `translate3d(0, ${t.dy > 0 ? t.dy : rubber(t.dy, 40)}px, 0)`;
     }
   }, { passive: false });
   const end = () => {
     if (!t) return;
-    const { axis, dx, dy, scroller, samples } = t;
+    const { axis, dx, dy, samples } = t;
     t = null;
+    productDialog.querySelector('.pd-viewport')?.classList.remove('dragging');
     const [t0, x0, y0] = samples[0] ?? [0, 0, 0];
     const [t1, x1, y1] = samples.at(-1) ?? [1, 0, 0];
-    const vx = (x1 - x0) / Math.max(16, t1 - t0), vy = (y1 - y0) / Math.max(16, t1 - t0); // пикселей в мс
+    const vx = (x1 - x0) / Math.max(16, t1 - t0), vy = (y1 - y0) / Math.max(16, t1 - t0);
     if (axis === 'x') {
-      const commit = Math.abs(dx) > scroller.clientWidth * 0.22 || (Math.abs(vx) > 0.45 && Math.abs(dx) > 24 && Math.sign(vx) === Math.sign(dx));
-      if (commit && goTo(dx < 0 ? 1 : -1, { velocity: vx })) return;
-      springBack(scroller);
+      const w = currentPage().clientWidth;
+      const shown = pager.peek ? dx : rubber(dx, 80);
+      const commit = Boolean(pager.peek) && (Math.abs(dx) > w * 0.22 || (Math.abs(vx) > 0.4 && Math.abs(dx) > 20 && Math.sign(vx) === Math.sign(dx)));
+      void settlePager(shown, commit, vx);
     } else if (axis === 'y') {
       if (dy > productDialog.clientHeight * 0.22 || (vy > 0.5 && dy > 30)) closeProduct({ velocity: vy, gesture: true });
       else springBack(productDialog);
@@ -863,15 +978,23 @@ function showPhoto(src, title) {
   Object.assign(viewer, { scale: 1, x: 0, y: 0, drag: null });
   paintViewer();
   photoDialog.style.removeProperty('--viewer-bg');
-  const from = productDialog.open ? productDialog.querySelector('.pd-photo') : null;
-  if (from && canMorph()) morph(from, () => photoDialog.showModal(), () => full);
-  else photoDialog.showModal();
+  showDialog(photoDialog);
 }
 function closeViewer() {
-  if (!photoDialog.open) return;
-  const to = productDialog.open ? productDialog.querySelector('.pd-photo') : null;
-  if (to && canMorph() && viewer.scale <= 1.01) morph(full, () => photoDialog.close(), () => to);
-  else closeDialog(photoDialog);
+  if (!photoDialog.open || photoDialog.classList.contains('closing')) return;
+  // Закрытие: фото уходит вниз и растворяется с того места, где его отпустили.
+  if (reducedMotion()) return photoDialog.close();
+  photoDialog.classList.add('closing');
+  const from = getComputedStyle(full).transform;
+  const anim = full.animate([{ transform: from === 'none' ? 'none' : from, opacity: 1 }, { transform: 'translate3d(0, 60px, 0) scale(.9)', opacity: 0 }], { duration: 240, easing: 'cubic-bezier(.4, 0, 1, 1)', fill: 'forwards' });
+  photoDialog.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 260, easing: 'ease', fill: 'forwards' }).finished.catch(() => {}).then(() => {
+    photoDialog.close();
+    photoDialog.classList.remove('closing');
+    photoDialog.getAnimations().forEach(x => x.cancel());
+    anim.cancel();
+    full.style.transform = '';
+    photoDialog.style.removeProperty('--viewer-bg');
+  });
 }
 photoDialog.addEventListener('cancel', event => { event.preventDefault(); closeViewer(); });
 frame.addEventListener('wheel', e => { e.preventDefault(); zoomAt(viewer.scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX, e.clientY); }, { passive: false });
@@ -928,7 +1051,7 @@ function available(line) {
   for (const c of p?.colors ?? []) for (const l of c.lines) if (l.sku === sku) return Math.max(0, l.wh ?? 0);
   return 0;
 }
-function openCart() { renderCart(); cartDialog.showModal(); }
+function openCart() { renderCart(); showDialog(cartDialog); }
 function renderCart() {
   const lines = [...state.cart.values()];
   const groups = new Map();
@@ -1482,7 +1605,7 @@ function scanStatus(text) { $('scan-status').textContent = text; }
 async function openScanner() {
   $('scan-code').value = '';
   scanStatus('Включаю камеру…');
-  scanDialog.showModal();
+  showDialog(scanDialog);
   void loadBarcodes();
   if (!navigator.mediaDevices?.getUserMedia) return scanStatus('Камера недоступна в этом браузере. Введите штрихкод вручную.');
   try {
@@ -1570,58 +1693,90 @@ $('scan-manual').addEventListener('submit', async event => {
   scanStatus(barcodes.map?.size ? `«${value}» не найден. Проверьте цифры или ищите по артикулу.` : `«${value}» не найден: база штрихкодов ещё не выгружена из 1С. Можно ввести артикул.`);
 });
 
-// ---------- Движение: перелёт фото из плитки в карточку и обратно, плавное закрытие окон, шторки ----------
-const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-// View Transitions: Chrome/Edge/Android, Safari 18+. В остальных браузерах — обычные анимации окон.
-const canMorph = () => typeof document.startViewTransition === 'function' && !reducedMotion();
-let morphing = false;
-function morph(fromEl, update, findTarget) {
-  if (morphing) { update(); return; }
-  morphing = true;
-  fromEl.style.viewTransitionName = 'peak-photo';
-  document.documentElement.classList.add('vt-running');
-  let target = null;
-  const transition = document.startViewTransition(() => {
-    fromEl.style.viewTransitionName = '';
-    update();
-    target = findTarget();
-    if (target) target.style.viewTransitionName = 'peak-photo';
-  });
-  const done = () => {
-    morphing = false;
-    document.documentElement.classList.remove('vt-running');
-    if (target) target.style.viewTransitionName = '';
-    fromEl.style.viewTransitionName = '';
-  };
-  transition.finished.then(done, done);
-}
-function preloadImage(src, wait = 280) {
-  if (!src) return Promise.resolve();
-  const img = new Image();
-  img.src = src;
-  return Promise.race([img.decode().catch(() => {}), new Promise(r => setTimeout(r, wait))]);
-}
+// ---------- Движение: перелёт фото из плитки в карточку и обратно, появление и закрытие окон, шторки ----------
 const tileOf = article => [...$('grid').querySelectorAll('.tile')].find(t => t.dataset.product === article) ?? null;
-// Открытие товара: фото «вылетает» из плитки и становится большим фото карточки.
-async function openFromTile(article, tile) {
-  const from = tile?.querySelector('.photo');
-  const p = state.byArticle.get(article);
-  if (!from || !p || !canMorph() || productDialog.open) return openProduct(article);
-  const color = p.colors.find(c => c.wh > 0) ?? p.colors[0];
-  await preloadImage(photoSrc('detail', color?.photo ?? p.photo));
-  morph(from, () => openProduct(article, null, { instant: true }), () => productDialog.querySelector('.pd-photo'));
+// Появление окна: класс enter запускает анимацию один раз и снимается по её окончании (без повторов).
+function showDialog(d) {
+  d.showModal();
+  if (reducedMotion()) return;
+  d.classList.add('enter');
+  const done = e => { if (e.target === d) { d.classList.remove('enter'); d.removeEventListener('animationend', done); } };
+  d.addEventListener('animationend', done);
+  setTimeout(() => d.classList.remove('enter'), 700);
 }
-// Закрытие кнопкой, Esc или «назад»: фото возвращается в свою плитку (страница подкручивается к ней).
-function morphBack() {
-  if (!canMorph() || !state.current) return false;
+// Летящая копия фото. Лежит внутри окна (оно в верхнем слое), позиционируется относительно экрана.
+function heroClone(src, rect, radius) {
+  const el = document.createElement('div');
+  el.className = 'hero-clone';
+  Object.assign(el.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px', borderRadius: radius + 'px' });
+  if (src) el.innerHTML = `<img src="${safe(src)}" alt="" draggable="false">`;
+  productDialog.append(el);
+  return el;
+}
+const heroFrom = (a, b) => `translate3d(${a.left - b.left}px, ${a.top - b.top}px, 0) scale(${a.width / b.width}, ${a.height / b.height})`;
+const radiusOf = el => parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+// Открытие из плитки: фото вылетает из плитки и становится большим фото карточки, остальное проявляется.
+function openFromTile(article, tile) {
+  const box = tile?.querySelector('.photo');
+  if (!box || reducedMotion() || productDialog.open) return openProduct(article);
+  const r0 = box.getBoundingClientRect();
+  const img = box.querySelector('img');
+  const src = img?.complete && img.naturalWidth ? img.currentSrc || img.src : null;
+  openProduct(article, null, { animate: false });
+  const target = currentPage().querySelector('.pd-photo');
+  const r1 = target.getBoundingClientRect();
+  if (r1.width < 10 || r0.width < 10) return;
+  productDialog.classList.add('hero', 'hero-in');
+  const clone = heroClone(src, r1, radiusOf(target));
+  const big = target.querySelector('img');
+  target.style.visibility = 'hidden';
+  if (img) img.style.visibility = 'hidden';
+  const sx = r0.width / r1.width;
+  const anim = clone.animate([
+    { transform: heroFrom(r0, r1), borderRadius: `${radiusOf(box) / sx}px` },
+    { transform: 'none', borderRadius: `${radiusOf(target)}px` }
+  ], { duration: MOTION.hero, easing: MOTION.ease });
+  anim.finished.catch(() => {}).then(() => {
+    target.style.visibility = '';
+    if (big && !big.classList.contains('ready') && big.complete) big.classList.add('ready');
+    if (img) img.style.visibility = '';
+    clone.remove();
+    productDialog.classList.remove('hero', 'hero-in');
+  });
+}
+// Закрытие: фото возвращается в свою плитку. Если плитка за экраном — страница сначала к ней подкручивается.
+function heroClose() {
+  if (reducedMotion() || !state.current) return false;
   const tile = tileOf(state.current.article);
-  const from = productDialog.querySelector('.pd-photo');
-  if (!tile || !from) return false;
-  const r = tile.getBoundingClientRect();
-  let y = window.scrollY;
-  if (r.top < 70 || r.bottom > innerHeight - 20) y = Math.max(0, window.scrollY + r.top - (innerHeight - r.height) / 2);
-  state.pageScroll = y;
-  morph(from, () => { productDialog.close(); window.scrollTo(0, y); }, () => tile.querySelector('.photo'));
+  const box = tile?.querySelector('.photo');
+  const target = currentPage()?.querySelector('.pd-photo');
+  if (!box || !target) return false;
+  let r0 = box.getBoundingClientRect();
+  if (r0.top < 60 || r0.bottom > innerHeight - 20) {
+    const y = Math.max(0, window.scrollY + r0.top - (innerHeight - r0.height) / 2);
+    window.scrollTo(0, y);
+    r0 = box.getBoundingClientRect();
+  }
+  state.pageScroll = window.scrollY;
+  const r1 = target.getBoundingClientRect();
+  const big = target.querySelector('img');
+  const src = big?.complete && big.naturalWidth ? big.currentSrc || big.src : null;
+  const small = box.querySelector('img');
+  productDialog.classList.add('hero', 'hero-out');
+  const clone = heroClone(src, r1, radiusOf(target));
+  target.style.visibility = 'hidden';
+  if (small) small.style.visibility = 'hidden';
+  const sx = r0.width / r1.width;
+  const anim = clone.animate([
+    { transform: 'none', borderRadius: `${radiusOf(target)}px` },
+    { transform: heroFrom(r0, r1), borderRadius: `${radiusOf(box) / sx}px` }
+  ], { duration: MOTION.hero - 40, easing: MOTION.ease, fill: 'forwards' });
+  anim.finished.catch(() => {}).then(() => {
+    if (small) small.style.visibility = '';
+    productDialog.close();
+    productDialog.classList.remove('hero', 'hero-out');
+    clone.remove();
+  });
   return true;
 }
 // Плавное закрытие любого окна: шторки уезжают вниз, панель — вправо, окна — растворяются.

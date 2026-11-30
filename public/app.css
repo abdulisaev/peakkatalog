@@ -186,9 +186,10 @@ select { padding-right: 34px; appearance: none;
 
 /* Панель фильтров: шторка снизу на телефоне, выезжает справа на компьютере */
 .sheet-dialog { position: fixed; margin: 0 0 0 auto; inset: 0 0 0 auto; height: 100dvh; max-height: 100dvh; width: min(440px, 100%); max-width: 100%; border: 0; padding: 0; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-lg); flex-direction: column; overflow: hidden; border-radius: 0; }
-.sheet-dialog[open] { display: flex; animation: drawer-in .32s var(--ease); }
+.sheet-dialog[open] { display: flex; }
+.sheet-dialog.enter { animation: drawer-in .32s var(--ease); }
 @keyframes drawer-in { from { transform: translateX(40px); opacity: 0; } }
-.sheet-dialog::backdrop { background: rgb(0 0 0 / .38); backdrop-filter: blur(2px); }
+.sheet-dialog::backdrop { background: rgb(0 0 0 / .38); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 20px 12px 24px; }
 .sheet-head h2 { margin: 0; font-size: 1.4rem; letter-spacing: -.02em; }
 .sheet-head .round { background: var(--soft); box-shadow: none; }
@@ -251,8 +252,10 @@ select { padding-right: 34px; appearance: none;
 
 /* ---------- Диалоги (общее) ---------- */
 dialog { border: 0; border-radius: var(--r-lg); padding: 0; color: var(--ink); background: var(--surface); width: min(980px, calc(100% - 32px)); max-width: none; max-height: calc(100dvh - 32px); box-shadow: var(--shadow-lg); overscroll-behavior: contain; }
-dialog::backdrop { background: rgb(0 0 0 / .42); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
-dialog[open] { animation: pop .28s var(--ease); }
+/* Без размытия фона: оно заставляет перерисовывать весь каталог на каждом кадре анимации */
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+dialog.enter { animation: pop .28s var(--ease); }
+dialog.enter::backdrop { animation: fade-in .28s ease-out; }
 @keyframes pop { from { transform: translateY(14px) scale(.985); opacity: 0; } }
 .modal-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: flex-start; gap: 12px; padding: 20px 22px 14px; background: var(--surface); }
 .modal-head > div { flex: 1; min-width: 0; }
@@ -276,16 +279,32 @@ dialog[open] { animation: pop .28s var(--ease); }
 /* ---------- Карточка товара ---------- */
 .product-dialog { width: min(1120px, calc(100% - 48px)); height: min(820px, calc(100dvh - 48px)); max-height: none; overflow: hidden; position: fixed; flex-direction: column; }
 .product-dialog[open] { display: flex; }
-.product-dialog { will-change: transform; }
-.product-dialog[open] { animation: pd-in .34s cubic-bezier(.22, 1, .36, 1); }
+.product-dialog.enter { animation: pd-in .34s cubic-bezier(.22, 1, .36, 1); }
 @keyframes pd-in { from { transform: translate3d(0, 16px, 0) scale(.97); opacity: 0; } }
-.product-dialog[open]::backdrop { animation: fade-in .3s ease-out; }
 .product-dialog.closing::backdrop { animation: fade-out var(--close, .3s) ease forwards; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes fade-out { to { opacity: 0; } }
-.pd-scroll { will-change: transform, opacity; }
+/* Пейджер: текущая страница и соседняя (во время листания) лежат друг на друге и сдвигаются трансформацией */
+.pd-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.pd-viewport > .pd-scroll { position: absolute; inset: 0; background: var(--surface); }
+.pd-viewport.dragging > .pd-scroll { will-change: transform; }
+/* Перелёт фото из плитки в карточку и обратно */
+.hero-clone { position: fixed; z-index: 30; transform-origin: 0 0; background: #f4f4f6; overflow: hidden; pointer-events: none; will-change: transform; }
+.hero-clone img { width: 100%; height: 100%; object-fit: contain; padding: 7%; mix-blend-mode: multiply; }
+.product-dialog.hero-in { animation: hero-surface-in .34s ease both; }
+@keyframes hero-surface-in { from { background-color: transparent; box-shadow: none; } }
+.product-dialog.hero-in::before, .product-dialog.hero-in .pd-float, .product-dialog.hero-in .pd-info, .product-dialog.hero-in .pd-colors, .product-dialog.hero-in .pd-bar { animation: hero-content-in .42s .05s cubic-bezier(.22, 1, .36, 1) both; }
+@keyframes hero-content-in { from { opacity: 0; transform: translate3d(0, 14px, 0); } }
+.product-dialog.hero-in::backdrop { animation: fade-in .34s ease-out; }
+.product-dialog.hero-in .pd-viewport > .pd-scroll { background: transparent; }
+.product-dialog.hero-out { animation: hero-surface-out .3s ease forwards; }
+@keyframes hero-surface-out { to { background-color: transparent; box-shadow: none; } }
+.product-dialog.hero-out::before, .product-dialog.hero-out .pd-float, .product-dialog.hero-out .pd-info, .product-dialog.hero-out .pd-colors, .product-dialog.hero-out .pd-bar { animation: hero-content-out .2s ease forwards; }
+@keyframes hero-content-out { to { opacity: 0; } }
+.product-dialog.hero-out .pd-viewport > .pd-scroll { background: transparent; }
+.product-dialog.hero-out::backdrop { animation: fade-out .34s ease forwards; }
 .pd-float { position: absolute; top: 16px; right: 16px; z-index: 5; display: flex; gap: 8px; }
-.pd-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pd-scroll { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .pd { display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); min-height: 100%; }
 .pd-media { position: sticky; top: 0; align-self: start; display: grid; gap: 14px; padding: 20px; }
 .pd-photo { position: relative; aspect-ratio: 1; background: #f4f4f6; border-radius: var(--r); overflow: hidden; display: grid; place-items: center; }
@@ -441,13 +460,8 @@ dialog[open] { animation: pop .28s var(--ease); }
 #print-area { display: none; }
 
 /* ---------- Движение ---------- */
-/* Перелёт фото из плитки в карточку (View Transitions). Пока он идёт, собственные анимации окон выключены. */
-html.vt-running dialog[open], html.vt-running dialog[open]::backdrop { animation: none !important; }
-::view-transition-group(peak-photo) { animation-duration: .5s; animation-timing-function: cubic-bezier(.22, 1, .36, 1); z-index: 100; }
-::view-transition-old(peak-photo), ::view-transition-new(peak-photo) { animation-duration: .5s; animation-timing-function: cubic-bezier(.22, 1, .36, 1); height: 100%; width: 100%; object-fit: contain; }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .36s; animation-timing-function: cubic-bezier(.4, 0, .2, 1); }
 /* Плавное закрытие окон (карточка товара закрывается своей анимацией) */
-dialog.closing:not(.product-dialog) { animation: pop-out .22s cubic-bezier(.4, 0, 1, 1) forwards; }
+dialog.closing:not(.product-dialog):not(#photo-dialog) { animation: pop-out .22s cubic-bezier(.4, 0, 1, 1) forwards; }
 dialog.closing::backdrop { animation: fade-out .26s ease forwards; }
 @keyframes pop-out { to { transform: translate3d(0, 10px, 0) scale(.97); opacity: 0; } }
 .sheet-dialog.closing { animation: drawer-out .28s cubic-bezier(.4, 0, 1, 1) forwards !important; }
@@ -502,7 +516,7 @@ dialog.closing::backdrop { animation: fade-out .26s ease forwards; }
   dialog { width: 100%; max-width: 100%; }
   /* Карточка товара — шторка снизу */
   .product-dialog, .cart-dialog, .scan-dialog { margin: auto 0 0; width: 100%; height: calc(100dvh - 8px); max-height: calc(100dvh - 8px); border-radius: 22px 22px 0 0; }
-  .product-dialog[open], .cart-dialog[open], .scan-dialog[open] { animation: sheet-up .46s cubic-bezier(.32, .72, 0, 1); }
+  .product-dialog.enter, .cart-dialog.enter, .scan-dialog.enter { animation: sheet-up .46s cubic-bezier(.32, .72, 0, 1); }
   @keyframes sheet-up { from { transform: translate3d(0, 100%, 0); } }
   .sheet-dialog.closing, .cart-dialog.closing, .scan-dialog.closing { animation: sheet-down .32s cubic-bezier(.32, .72, 0, 1) forwards !important; }
   @keyframes sheet-down { to { transform: translate3d(0, 100%, 0); } }
@@ -532,7 +546,7 @@ dialog.closing::backdrop { animation: fade-out .26s ease forwards; }
   .pd-bar .secondary { padding: 0 16px; }
 
   .sheet-dialog { inset: auto 0 0 0; margin: auto 0 0; width: 100%; height: auto; max-height: 90dvh; border-radius: 22px 22px 0 0; }
-  .sheet-dialog[open] { animation: sheet-up .42s cubic-bezier(.32, .72, 0, 1); }
+  .sheet-dialog.enter { animation: sheet-up .42s cubic-bezier(.32, .72, 0, 1); }
   .sheet-head { padding: 18px 16px 6px 20px; }
   .sheet-body { padding: 0 20px 16px; }
   .sheet-foot { padding: 12px 16px max(14px, env(safe-area-inset-bottom)); }
